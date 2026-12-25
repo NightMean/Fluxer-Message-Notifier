@@ -28,7 +28,8 @@ docker compose logs --tail 100 fluxer-message-notifier
 ```
 
 The container polls at startup and then at every interval. It becomes healthy after the first
-successful poll, and unhealthy when no poll has succeeded for the interval plus one hour.
+successful poll, and unhealthy when no poll has succeeded for the interval plus one hour. A failed
+poll is retried after 5 minutes, then at growing delays up to the interval.
 
 For Portainer, deploy this repository as a Git-backed stack and enter the same variables as the
 stack environment. Portainer shows those values to anyone who can view the stack configuration.
@@ -97,11 +98,14 @@ and starts over. State written by the earlier single-user version is converted w
 | Symptom | Meaning |
 | --- | --- |
 | `no new messages` in the log | Normal. |
-| `search index is being rebuilt` in the log | Fluxer is reindexing a channel. A later poll catches up. |
+| `INDEXING` in the log | Fluxer is rebuilding its search index. A retry catches up. |
+| `cannot read state file` in the log or email | The state file is damaged. Restore it, or delete it to start over with a new account. |
 | "Fluxer monitor lost access to community" email | The account left the community or can no longer see it. Check its membership and verification. |
-| "Fluxer monitor auth failure" email | Fluxer rejected the session token. |
+| "Fluxer monitor auth failure" email | Fluxer rejected the session token and the notifier has no other account. |
+| "Fluxer monitor uses a new account" email | The stored token was rejected and a new account was registered. Verify it in each community, or set `FLUXER_TOKEN`. |
 
-The same kind of failure is emailed at most once per 24 hours.
+The same kind of failure is emailed at most once per 24 hours. Network errors, Fluxer server errors
+and index rebuilds are emailed only when they last longer than 3 hours.
 
 ## Development
 

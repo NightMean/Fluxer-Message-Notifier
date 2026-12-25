@@ -2,34 +2,57 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
 
 from . import USER_AGENT
 from .log import log
 
 FLUXER_ORIGIN = "https://fluxer.com"
+SNOWFLAKE_EPOCH_MS = 1420070400000
 SEARCH_PAGE_SIZE = 25
-MAX_SEARCH_PAGES = 20
+MAX_SEARCH_PAGES = 400  # API limit
+SEARCH_PAGE_DELAY = 0.5  # the rate limit is 20 searches per 10 seconds
+REQUEST_ATTEMPTS = 4
+MAX_RETRY_WAIT = 60
+USER_MESSAGE_TYPES = (0, 19)  # ordinary messages and replies; the rest are system notices
 
 
 class ApiError(Exception):
     def __init__(self, status: int, code: str, body: dict | str = ""):
-        super().__init__(f"HTTP {status} {code}")
+        super().__init__(f"HTTP {status} {code}" if status else code)
         self.status = status
         self.code = code
         self.body = body
 
+    @property
+    def transient(self) -> bool:
+        """Whether the same request may succeed later. Status 0 means no HTTP answer."""
+        return self.status in (0, 429) or self.status >= 500
 
-def parse_timestamp(iso_ts: str) -> float:
+
+def snowflake_at(timestamp: float) -> int:
+    """The lowest id that can belong to something created at this Unix time."""
+    return (int(timestamp * 1000) - SNOWFLAKE_EPOCH_MS) << 22
+
+
+def http_error(exc: urllib.error.HTTPError) -> ApiError:
+    raw = exc.read().decode("utf-8", "replace")
     try:
-        return datetime.fromisoformat(iso_ts.replace("Z", "+00:00")).timestamp()
-    except (AttributeError, ValueError):
-        return 0.0
+        body = json.loads(raw)
+    except ValueError:
+        body = raw[:400]
+    return ApiError(exc.code, body.get("code", "") if isinstance(body, dict) else "", body)
+
+
+def retry_wait(error: ApiError, attempt: int) -> float:
+    if error.status == 429 and isinstance(error.body, dict):
+        return float(error.body.get("retry_after") or 1)
+    return 2.0 * (attempt + 1)
 
 
 def download(url: str, timeout: int = 20) -> bytes:
@@ -58,8 +81,15 @@ class FluxerClient:
         return cls(state["api_base"], state.get("media_base") or "")
 
     def request(
-        self, method: str, path: str, body: dict | None = None, headers: dict | None = None
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        headers: dict | None = None,
+        *,
+        retry: bool = True,
     ) -> dict | list:
+        """Call the API. Pass ``retry=False`` when repeating the call is not safe."""
         all_headers = {"User-Agent": USER_AGENT, "Accept": "application/json", **(headers or {})}
         data = None
         if body is not None:
@@ -68,7 +98,7 @@ class FluxerClient:
         if self.token:
             all_headers["Authorization"] = self.token
 
-        for attempt in range(3):
+        for attempt in range(REQUEST_ATTEMPTS):
             req = urllib.request.Request(
                 self.base + path, data=data, headers=all_headers, method=method
             )
@@ -77,22 +107,18 @@ class FluxerClient:
                     raw = resp.read()
                     return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as exc:
-                raw = exc.read().decode("utf-8", "replace")
-                try:
-                    parsed = json.loads(raw)
-                except ValueError:
-                    parsed = raw[:400]
-                code = parsed.get("code", "") if isinstance(parsed, dict) else ""
-                if exc.code == 429 and attempt == 0:
-                    retry = float(exc.headers.get("Retry-After") or 2)
-                    time.sleep(min(retry, 10))
-                    continue
-                raise ApiError(exc.code, code, parsed) from None
-            except urllib.error.URLError as exc:
-                if attempt == 2:
-                    raise ApiError(0, "NETWORK", str(exc.reason)) from None
-                time.sleep(2 * (attempt + 1))
-        raise ApiError(0, "UNREACHABLE", "request retries exhausted")
+                error = http_error(exc)
+            except (OSError, http.client.HTTPException, ValueError) as exc:
+                error = ApiError(0, "NETWORK", f"{type(exc).__name__}: {exc}")
+            wait = retry_wait(error, attempt)
+            if (
+                not (retry and error.transient)
+                or attempt == REQUEST_ATTEMPTS - 1
+                or wait > MAX_RETRY_WAIT
+            ):
+                raise error
+            time.sleep(wait)
+        raise AssertionError("unreachable")
 
     def current_user(self) -> dict:
         return self.request("GET", "/users/@me")
@@ -125,23 +151,24 @@ class FluxerClient:
         try:
             return self.request("GET", path)
         except ApiError as exc:
-            if exc.status == 404:
+            if exc.status in (403, 404):
                 return None
             raise
 
     def search_messages(
         self, guild_id: str, user_ids: list[str], since: float
-    ) -> tuple[list[dict], dict[str, str]] | None:
-        """Messages by these users since a Unix time, newest first, with channel names.
-
-        Returns None while Fluxer rebuilds the search index.
-        """
-        collected: list[dict] = []
+    ) -> tuple[list[dict], dict[str, str]]:
+        """Messages by these users since a Unix time, newest first, with channel names."""
+        # Keyed by id: a message posted between two page requests shifts the pages,
+        # so the next page can repeat a message.
+        found: dict[str, dict] = {}
         channel_names: dict[str, str] = {}
         body = {
             "scope": "current",
             "context_guild_id": guild_id,
             "author_id": user_ids,
+            "min_id": str(snowflake_at(since)),
+            "include_nsfw": True,
             "sort_by": "timestamp",
             "sort_order": "desc",
             "hits_per_page": SEARCH_PAGE_SIZE,
@@ -149,18 +176,17 @@ class FluxerClient:
         for page in range(1, MAX_SEARCH_PAGES + 1):
             result = self.request("POST", "/search/messages", {**body, "page": page})
             if result.get("indexing"):
-                return None
+                raise ApiError(0, "INDEXING", "Fluxer is rebuilding the search index")
             for channel in result.get("channels") or []:
                 if channel.get("id") and channel.get("name"):
                     channel_names[channel["id"]] = channel["name"]
             messages = result.get("messages") or []
-            collected.extend(messages)
-            if (
-                len(messages) < SEARCH_PAGE_SIZE
-                or parse_timestamp(messages[-1].get("timestamp", "")) < since
-            ):
+            found.update((message["id"], message) for message in messages)
+            if len(messages) < SEARCH_PAGE_SIZE:
                 break
-            time.sleep(0.3)
-        recent = [m for m in collected if parse_timestamp(m.get("timestamp", "")) >= since]
-        recent.sort(key=lambda m: int(m["id"]), reverse=True)
-        return recent, channel_names
+            time.sleep(SEARCH_PAGE_DELAY)
+        else:
+            log(f"search in {guild_id} reached the page limit; older messages were not checked")
+        posts = [m for m in found.values() if m.get("type", 0) in USER_MESSAGE_TYPES]
+        posts.sort(key=lambda m: int(m["id"]), reverse=True)
+        return posts, channel_names

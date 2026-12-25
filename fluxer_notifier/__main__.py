@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
 import time
 import traceback
@@ -14,38 +15,65 @@ from .fluxer import ApiError
 from .log import log
 from .mailer import FileMailer, SmtpMailer
 from .notifier import Notifier
-from .state import load_state, save_state
+from .state import StateError, load_state, save_state
 
 ERROR_NOTIFY_INTERVAL = 24 * 3600
+TRANSIENT_ALERT_AFTER = 3 * 3600  # outages that end sooner are only logged
+FIRST_RETRY_SECONDS = 300
 HEALTH_GRACE_SECONDS = 3600  # allowed on top of the poll interval
 
 
-def poll_once(config: Config) -> int:
-    """Run one poll and email the owner about failures. Returns the exit status."""
-    state = load_state(config.state_file)
-    mailer = SmtpMailer(config)
+class FailureReporter:
+    """Emails the owner about failed polls, at most once a day per kind of failure."""
+
+    def __init__(self, config: Config, mailer: SmtpMailer):
+        self.config = config
+        self.mailer = mailer
+        self.record: dict = {}  # also kept in memory, for when the state file is unusable
+
+    def report(self, exc: Exception) -> None:
+        now = time.time()
+        try:
+            state = load_state(self.config.state_file)
+        except StateError:
+            state = None
+        record = {**self.record, **((state or {}).get("failures") or {})}
+        self.record = record
+        record.setdefault("since", now)
+
+        waiting = isinstance(exc, ApiError) and exc.transient
+        if not waiting or now - record["since"] >= TRANSIENT_ALERT_AFTER:
+            kind, subject, text = describe_failure(exc)
+            if now - record.get(kind, 0) > ERROR_NOTIFY_INTERVAL:
+                try:
+                    self.mailer.send(self.mailer.new_message(subject, text))
+                    record[kind] = now
+                except Exception as mail_exc:  # noqa: BLE001 - keep the poll's own outcome
+                    log(f"failed to send error email: {mail_exc}")
+        if state is not None:
+            try:
+                save_state(self.config.state_file, {**state, "failures": record})
+            except OSError as save_exc:
+                log(f"failed to save the failure record: {save_exc}")
+
+    def clear(self, state: dict) -> None:
+        """End the current outage, keeping when each kind was last emailed."""
+        self.record.pop("since", None)
+        if (state.get("failures") or {}).pop("since", None):
+            save_state(self.config.state_file, state)
+
+
+def poll_once(config: Config, mailer: SmtpMailer, reporter: FailureReporter) -> bool:
+    """Run one poll and report a failure. Returns whether it succeeded."""
     try:
+        state = load_state(config.state_file)
         Notifier(config, state, mailer, lambda: save_state(config.state_file, state)).poll()
-        return 0
+        reporter.clear(state)
+        return True
     except Exception as exc:  # noqa: BLE001 - report and fail the run
         log(f"poll failed: {type(exc).__name__}: {exc}")
-        report_failure(config, mailer, exc)
-        return 1
-
-
-def report_failure(config: Config, mailer: SmtpMailer, exc: Exception) -> None:
-    kind, subject, text = describe_failure(exc)
-    state = load_state(config.state_file)
-    reported = state.setdefault("failures_reported", {})
-    if time.time() - reported.get(kind, 0) <= ERROR_NOTIFY_INTERVAL:
-        return
-    try:
-        mailer.send(mailer.new_message(subject, text))
-    except Exception as mail_exc:  # noqa: BLE001 - the poll already failed; keep its outcome
-        log(f"failed to send error email: {mail_exc}")
-        return
-    reported[kind] = time.time()
-    save_state(config.state_file, state)
+        reporter.report(exc)
+        return False
 
 
 def describe_failure(exc: Exception) -> tuple[str, str, str]:
@@ -57,7 +85,7 @@ def describe_failure(exc: Exception) -> tuple[str, str, str]:
                 "auth",
                 "Fluxer monitor auth failure",
                 "Fluxer rejected the session token and no replacement account is available "
-                f"yet. The next poll tries again.\n\n{detail}",
+                f"yet. The next poll tries again. To use an existing account, set FLUXER_TOKEN.\n\n{detail}",
             )
         if exc.code in ("UNKNOWN_GUILD", "UNKNOWN_CHANNEL"):
             return (
@@ -80,11 +108,30 @@ def dry_run(config: Config, directory: str) -> int:
     return 0
 
 
-def run_loop(config: Config) -> None:
+def retry_delay(failures: int, interval: int) -> int:
+    """Seconds until the next poll: the interval, or sooner after failures."""
+    if not failures:
+        return interval
+    return min(interval, FIRST_RETRY_SECONDS * 2 ** min(failures - 1, 16))
+
+
+def run_loop(config: Config, mailer: SmtpMailer, reporter: FailureReporter) -> None:
+    failures = 0
     while True:
-        if poll_once(config) == 0:
+        if poll_once(config, mailer, reporter):
             write_heartbeat(config.heartbeat_file)
-        time.sleep(config.poll_interval)
+            failures = 0
+        else:
+            failures += 1
+        delay = retry_delay(failures, config.poll_interval)
+        if failures:
+            log(f"retrying in {delay}s")
+        time.sleep(delay)
+
+
+def stop(signum: int, _frame: object) -> None:
+    # As PID 1 in a container, Python would otherwise ignore SIGTERM until it is killed.
+    raise KeyboardInterrupt
 
 
 def write_heartbeat(path: str) -> None:
@@ -137,12 +184,15 @@ def main() -> int:
     )
     if args.dry_run:
         return dry_run(config, args.dry_run)
+    mailer = SmtpMailer(config)
+    reporter = FailureReporter(config, mailer)
     if args.loop:
-        run_loop(config)
-    return poll_once(config)
+        run_loop(config, mailer, reporter)
+    return 0 if poll_once(config, mailer, reporter) else 1
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
     try:
         sys.exit(main())
     except KeyboardInterrupt:

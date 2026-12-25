@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from .avatars import AvatarLoader
 from .config import Config
 from .digest import Digest, compose_digest, render_card, split_cards
-from .fluxer import ApiError, FluxerClient, parse_timestamp
+from .fluxer import ApiError, FluxerClient, snowflake_at
 from .log import log
 from .mailer import SmtpMailer
 from .session import open_session
@@ -38,15 +38,20 @@ class Notifier:
         self.avatars = AvatarLoader(self.client)
 
     def poll(self) -> None:
+        """Email new messages. One failing community does not hold back the others."""
         open_session(self.client, self.state, self.config.token)
         self.save()
-        guilds = self.resolve_guilds()
-        self.save()
+        self.announce_replacement_account()
 
-        found = {guild: self.search(guild) for guild in guilds}
-        if None in found.values():
-            log("search index is being rebuilt; skipping this run")
-            return
+        guilds, errors = self.resolve_guilds()
+        self.save()
+        found = {}
+        for guild in guilds:
+            try:
+                found[guild] = self.search(guild)
+            except ApiError as exc:
+                log(f"search in {guild.name} failed: {exc}")
+                errors.append(exc)
         self.start_watching(found)
 
         total = 0
@@ -59,39 +64,67 @@ class Notifier:
                     self.send_digests(guild, user_id, own)
                     total += len(own)
         log(f"done: emailed {total} message(s)" if total else "no new messages")
+        if errors:
+            # Report what needs the owner's attention before what may pass by itself.
+            raise min(errors, key=lambda error: error.transient)
 
-    def resolve_guilds(self) -> list[Guild]:
+    def announce_replacement_account(self) -> None:
+        username = self.state.get("replacement_account")
+        if not username:
+            return
+        self.mailer.send(
+            self.mailer.new_message(
+                "Fluxer monitor uses a new account",
+                "Fluxer rejected the stored session token, so the notifier registered the new "
+                f"account {username}.\n\n"
+                "Communities can hide channels from new accounts. Verify this account in each "
+                "watched community, or set FLUXER_TOKEN to use an account that can already read "
+                "them. Until then, messages may be missing.",
+            )
+        )
+        del self.state["replacement_account"]
+        self.save()
+
+    def resolve_guilds(self) -> tuple[list[Guild], list[ApiError]]:
         """Configured communities and invite targets, else every joined community."""
         joined = self.client.guilds()
         invited = self.state.setdefault("joined_invites", {})
+        errors = []
         for code in self.config.invites:
             if code in invited:
                 continue
-            guild = self.client.invite_guild(code)
-            if guild["id"] not in joined:
-                self.client.accept_invite(code)
-                joined[guild["id"]] = guild["name"]
-                log(f"joined community {guild['name']}")
-            invited[code] = guild["id"]
+            try:
+                guild = self.client.invite_guild(code)
+                if guild["id"] not in joined:
+                    self.client.accept_invite(code)
+                    joined[guild["id"]] = guild["name"]
+                    log(f"joined community {guild['name']}")
+                invited[code] = guild["id"]
+            except ApiError as exc:
+                log(f"invite {code} failed: {exc}")
+                errors.append(exc)
 
         wanted = dict.fromkeys(self.config.guilds)
-        wanted.update(dict.fromkeys(invited[code] for code in self.config.invites))
+        wanted.update(dict.fromkeys(invited[c] for c in self.config.invites if c in invited))
         missing = [guild_id for guild_id in wanted if guild_id not in joined]
         if missing:
-            raise ApiError(404, "UNKNOWN_GUILD", f"not a member of: {', '.join(missing)}")
-        if not joined:
-            raise RuntimeError("the account has not joined any community; set FLUXER_INVITES")
-        return [
+            errors.append(ApiError(404, "UNKNOWN_GUILD", f"not a member of: {', '.join(missing)}"))
+        if not wanted and not self.config.invites:
+            wanted = joined
+            if not joined:
+                raise RuntimeError("the account has not joined any community; set FLUXER_INVITES")
+        guilds = [
             Guild(guild_id, joined[guild_id], self.config.guilds.get(guild_id) or joined[guild_id])
-            for guild_id in wanted or joined
+            for guild_id in wanted
+            if guild_id in joined
         ]
+        return guilds, errors
 
-    def search(self, guild: Guild) -> list[dict] | None:
+    def search(self, guild: Guild) -> list[dict]:
         since = time.time() - LOOKBACK_SECONDS
-        result = self.client.search_messages(guild.id, list(self.config.users), since)
-        if result is None:
-            return None
-        messages, channel_names = result
+        messages, channel_names = self.client.search_messages(
+            guild.id, list(self.config.users), since
+        )
         self.state.setdefault("channel_names", {}).update(channel_names)
         return messages
 
@@ -170,6 +203,8 @@ class Notifier:
         return self.client.message(message["channel_id"], reference["message_id"])
 
     def mark_notified(self, message_ids: list[str]) -> None:
+        """Remember reported ids for as long as the search window can return them."""
+        oldest = snowflake_at(time.time() - LOOKBACK_SECONDS - 24 * 3600)
         notified = set(self.state.get("notified_ids") or []) | set(message_ids)
-        self.state["notified_ids"] = sorted(notified, key=int)[-1000:]
+        self.state["notified_ids"] = sorted((i for i in notified if int(i) >= oldest), key=int)
         self.save()

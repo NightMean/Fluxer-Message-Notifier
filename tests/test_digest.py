@@ -4,7 +4,7 @@ from fluxer_notifier.avatars import default_avatar
 from fluxer_notifier.digest import compose_digest, render_card
 from fluxer_notifier.mailer import SmtpMailer
 from fluxer_notifier.text import human_size, render_html, replace_emojis
-from tests.helpers import bodies, make_config, make_digest, make_message
+from tests.helpers import FIRST_ID, bodies, make_config, make_digest, make_message
 
 REPLY = {"id": "9", "content": "quoted\nsecond line", "author": {"id": "7", "username": "bine"}}
 
@@ -26,7 +26,7 @@ class DigestTest(unittest.TestCase):
         self.assertIn("Fluxer Monitor <", email["From"])
         self.assertEqual(html.count("ada (nick)"), 2)
         self.assertIn("#✨・news", html)
-        self.assertIn("https://fluxer.com/channels/1/3/11", html)
+        self.assertIn(f"https://fluxer.com/channels/1/3/{FIRST_ID + 11}", html)
         self.assertIn("· #general ·", plain)
 
     def test_every_referenced_image_is_embedded(self):

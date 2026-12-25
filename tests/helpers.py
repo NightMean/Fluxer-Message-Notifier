@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from fluxer_notifier.config import load_config
 from fluxer_notifier.digest import Digest
+from fluxer_notifier.fluxer import ApiError, snowflake_at
 
 BASE_ENV = {
     "FLUXER_USER_IDS": "10:Ada,20",
@@ -36,10 +37,14 @@ def make_digest(**overrides):
     return Digest(**{**values, **overrides})
 
 
-def make_message(message_id, content="hello", user_id="10", age=60, **extra):
-    posted = datetime.fromtimestamp(time.time() - age, timezone.utc)
+FIRST_ID = snowflake_at(time.time() - 3600)
+
+
+def make_message(number, content="hello", user_id="10", **extra):
+    """A message posted an hour ago; a higher number means a newer id."""
+    posted = datetime.fromtimestamp(time.time() - 3600, timezone.utc)
     return {
-        "id": str(message_id),
+        "id": str(FIRST_ID + number),
         "channel_id": "2",
         "type": 0,
         "content": content,
@@ -87,8 +92,11 @@ class FakeClient:
         self.token = ""
         self.joined = {"1": "Ada's Workshop"}
         self.messages = list(messages)
+        self.failing_guilds = {}
 
     def current_user(self):
+        if self.token == "rejected":
+            raise ApiError(401, "UNAUTHORIZED")
         return {"id": "99"}
 
     def guilds(self):
@@ -101,5 +109,7 @@ class FakeClient:
         return None
 
     def search_messages(self, guild_id, user_ids, since):
+        if guild_id in self.failing_guilds:
+            raise self.failing_guilds[guild_id]
         found = [m for m in self.messages if m["author"]["id"] in user_ids]
         return sorted(found, key=lambda m: int(m["id"]), reverse=True), {"2": "general"}

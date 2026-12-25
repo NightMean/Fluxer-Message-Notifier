@@ -21,6 +21,10 @@ LEGACY_KEYS = (
 )
 
 
+class StateError(Exception):
+    pass
+
+
 def watch_key(guild_id: str, user_id: str) -> str:
     return f"{guild_id}:{user_id}"
 
@@ -35,11 +39,17 @@ def migrate(state: dict) -> dict:
 
 
 def load_state(path: str) -> dict:
+    """Read the state. Only a missing file means a first run.
+
+    Treating a damaged file as empty would silently replace the Fluxer account.
+    """
     try:
         with open(path, encoding="utf-8") as fh:
             return migrate(json.load(fh))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError, AttributeError) as exc:
+        raise StateError(f"cannot read state file {path}: {exc}") from exc
 
 
 def save_state(path: str, state: dict) -> None:
@@ -49,5 +59,7 @@ def save_state(path: str, state: dict) -> None:
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(state, fh, indent=1, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)

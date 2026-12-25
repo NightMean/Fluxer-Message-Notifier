@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from fluxer_notifier.config import ConfigError, load_config
-from fluxer_notifier.state import load_state, save_state
+from fluxer_notifier.state import StateError, load_state, save_state
 from tests.helpers import make_config
 
 
@@ -41,6 +41,13 @@ class StateTest(unittest.TestCase):
         self.assertEqual(
             load_state(self.path), {"token": "t", "watching": ["1:10"], "notified_ids": ["5"]}
         )
+
+    def test_damaged_state_is_not_mistaken_for_a_first_run(self):
+        self.assertEqual(load_state(self.path), {})
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write('{"token": "t"')
+        with self.assertRaises(StateError):
+            load_state(self.path)
 
     @unittest.skipIf(os.name == "nt", "POSIX file modes")
     def test_state_file_is_owner_only(self):
