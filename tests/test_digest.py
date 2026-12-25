@@ -1,12 +1,24 @@
 import unittest
+from unittest import mock
 
-from fluxer_notifier.avatars import default_avatar
 from fluxer_notifier.digest import MAX_CARDS_BYTES, compose_digest, render_card, split_cards
+from fluxer_notifier.images import default_avatar, load_attachment_image
 from fluxer_notifier.mailer import SmtpMailer
 from fluxer_notifier.text import human_size, render_html, replace_emojis
 from tests.helpers import FIRST_ID, bodies, make_config, make_digest, make_message
 
 REPLY = {"id": "9", "content": "quoted\nsecond line", "author": {"id": "7", "username": "bine"}}
+
+
+IMAGE = {
+    "id": "77",
+    "filename": "shot.png",
+    "content_type": "image/png",
+    "size": 5_000_000,
+    "width": 2000,
+    "height": 1000,
+    "url": "https://cdn.example/shot.png?ex=1",
+}
 
 
 def compose(*items, part=1, parts=1):
@@ -58,6 +70,26 @@ class DigestTest(unittest.TestCase):
             self.assertIn("https://cdn.example/map.png", body)
             self.assertNotIn("(no text)", body)
 
+    def test_image_only_message_shows_the_embedded_image_and_no_placeholder(self):
+        message = make_message(10, content="", attachments=[IMAGE])
+        card = render_card(make_digest(), message, None, {"77": default_avatar("1")})
+        self.assertIn("cid:image-77@fluxer-monitor", card.html)
+        self.assertNotIn("https://cdn.example", card.html)
+        linked = render_card(make_digest(), message, None)
+        self.assertIn(IMAGE["url"], linked.html)
+        for body in (card.html, card.text, linked.html, linked.text):
+            self.assertNotIn("(no text)", body)
+        empty = render_card(make_digest(), make_message(10, content=""), None)
+        self.assertIn("(no text)", empty.html)
+
+    def test_digest_is_split_before_images_exceed_the_mail_size_limit(self):
+        image = b"\x89PNG\r\n\x1a\n" + bytes(6_000_000)
+        cards = [
+            render_card(make_digest(), make_message(i, attachments=[IMAGE]), None, {"77": image})
+            for i in range(3)
+        ]
+        self.assertEqual([len(group) for group in split_cards(cards)], [2, 1])
+
     def test_large_digest_is_split_below_the_gmail_clipping_size(self):
         digest = make_digest()
         cards = [render_card(digest, make_message(i, "ü" * 2000), None) for i in range(60)]
@@ -72,6 +104,25 @@ class DigestTest(unittest.TestCase):
         self.assertEqual(middle["Subject"], "Workshop | New messages from Ada (1) (part 2/3)")
         self.assertIn("remaining messages follow", bodies(middle)[1])
         self.assertNotIn("remaining messages follow", bodies(last)[1])
+
+
+class AttachmentImageTest(unittest.TestCase):
+    def load(self, response=b"\xff\xd8\xff", **overrides):
+        with mock.patch("fluxer_notifier.images.download", side_effect=[response]) as download:
+            data = load_attachment_image({**IMAGE, **overrides})
+        return data, [call.args[0] for call in download.call_args_list]
+
+    def test_large_images_are_resized_and_small_ones_kept(self):
+        _data, urls = self.load()
+        self.assertEqual(urls, [IMAGE["url"] + "&width=1200&format=jpeg&quality=high"])
+        _data, urls = self.load(size=1000)
+        self.assertEqual(urls, [IMAGE["url"]])
+
+    def test_images_that_cannot_be_embedded_are_left_as_links(self):
+        self.assertEqual(self.load(flags=1 << 3), (None, []))
+        self.assertEqual(self.load(content_type="video/mp4"), (None, []))
+        self.assertIsNone(self.load(response=TimeoutError())[0])
+        self.assertIsNone(self.load(response=b"<html>")[0])
 
 
 class TextTest(unittest.TestCase):

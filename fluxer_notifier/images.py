@@ -1,4 +1,4 @@
-"""Avatar images to embed in emails."""
+"""Avatars and attached images to embed in emails."""
 
 from __future__ import annotations
 
@@ -7,7 +7,43 @@ import os
 from .fluxer import FluxerClient, download
 from .log import log
 
+# Formats every common email client shows. The proxy converts anything else to JPEG.
+SIGNATURES = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpeg", b"GIF8": "gif"}
+EMBEDDABLE_TYPES = ("image/png", "image/jpeg", "image/gif")
+MAX_ORIGINAL_BYTES = 1_000_000
+RESIZED_WIDTH = 1200
+HIDDEN_FLAGS = 1 << 3 | 1 << 4  # spoiler, explicit media
 DEFAULT_AVATAR_DIR = os.path.join(os.path.dirname(__file__), "assets", "default_avatars")
+
+
+def image_subtype(data: bytes) -> str | None:
+    return next((name for magic, name in SIGNATURES.items() if data.startswith(magic)), None)
+
+
+def load_attachment_image(attachment: dict) -> bytes | None:
+    """An attached image to embed, or None when it can only be linked.
+
+    Small files keep their original bytes, so GIFs stay animated and transparency
+    survives. Larger ones are fetched as a resized JPEG.
+    """
+    content_type = attachment.get("content_type") or ""
+    url = attachment.get("url")
+    if (
+        not url
+        or not content_type.startswith("image/")
+        or (attachment.get("flags") or 0) & HIDDEN_FLAGS
+    ):
+        return None
+    size = attachment.get("size") or 0
+    if content_type not in EMBEDDABLE_TYPES or not 0 < size <= MAX_ORIGINAL_BYTES:
+        width = min(attachment.get("width") or RESIZED_WIDTH, RESIZED_WIDTH)
+        url += ("&" if "?" in url else "?") + f"width={width}&format=jpeg&quality=high"
+    try:
+        data = download(url)
+    except Exception as exc:  # noqa: BLE001 - the email links the file instead
+        log(f"image download failed ({exc}); linking {attachment.get('filename')}")
+        return None
+    return data if image_subtype(data) else None
 
 
 def default_avatar(user_id: str) -> bytes:

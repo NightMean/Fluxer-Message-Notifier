@@ -6,10 +6,17 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .avatars import AvatarLoader
 from .config import Config
-from .digest import Digest, compose_digest, render_card, split_cards
+from .digest import (
+    MAX_IMAGE_BYTES,
+    Digest,
+    compose_digest,
+    media,
+    render_card,
+    split_cards,
+)
 from .fluxer import FORWARD, ApiError, FluxerClient, snowflake_at
+from .images import AvatarLoader, load_attachment_image
 from .log import log
 from .mailer import SmtpMailer
 from .session import open_session
@@ -173,7 +180,7 @@ class Notifier:
             timezone=self.config.timezone,
         )
         avatar = self.avatars.for_member(guild.id, member, 96)
-        cards = [render_card(digest, m, self.find_reply(m)) for m in messages]
+        cards = [render_card(digest, m, self.find_reply(m), self.load_images(m)) for m in messages]
         groups = split_cards(cards)
         remaining = [m["id"] for m in messages]
         for part, group in enumerate(groups, start=1):
@@ -201,6 +208,15 @@ class Notifier:
         if reference.get("type") == FORWARD or not reference.get("message_id"):
             return None
         return self.client.message(message["channel_id"], reference["message_id"])
+
+    def load_images(self, message: dict) -> dict[str, bytes]:
+        """Images to embed, by attachment id, up to what one email can hold."""
+        images: dict[str, bytes] = {}
+        for attachment in media(message, "attachments"):
+            data = load_attachment_image(attachment)
+            if data and sum(map(len, images.values())) + len(data) <= MAX_IMAGE_BYTES:
+                images[attachment["id"]] = data
+        return images
 
     def mark_notified(self, message_ids: list[str]) -> None:
         """Remember reported ids for as long as the search window can return them."""

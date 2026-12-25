@@ -10,7 +10,9 @@ the configured user IDs and sends one digest email per user and community:
 - Messages are listed newest first with channel, time, author avatar and nickname, and a link
   that opens the message in Fluxer.
 - Replies quote the full message they answer, and forwards show the forwarded text and files.
-- Attachments and link previews are linked, never downloaded. File links expire after about
+- Attached images are embedded in the email, so they stay visible. Large ones are resized to 1200
+  pixels wide. Clicking an image opens the message.
+- Other files, spoilers and explicit images are linked. Fluxer's file links expire after about
   24 hours; message links do not.
 - Every message is emailed once, also when Fluxer's search index publishes it late.
 - Large runs are split into numbered emails, small enough that Gmail does not cut them off.

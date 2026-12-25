@@ -9,6 +9,7 @@ from email.message import EmailMessage
 from zoneinfo import ZoneInfo
 
 from .fluxer import FLUXER_ORIGIN
+from .images import image_subtype
 from .mailer import SmtpMailer
 from .text import (
     display_name,
@@ -22,6 +23,8 @@ from .text import (
 
 MAX_MESSAGES_PER_EMAIL = 50
 MAX_CARDS_BYTES = 95_000  # Gmail cuts off messages whose HTML exceeds about 102 KB
+MAX_IMAGE_BYTES = 15_000_000  # mail servers reject messages above about 25 MB once encoded
+IMAGE_BOX = (518, 480)  # the card's text column, and a height that keeps tall images readable
 CID_DOMAIN = "fluxer-monitor"
 NO_TEXT_HTML = '<span style="color:#8a8998">(no text)</span>'
 
@@ -45,6 +48,7 @@ class Card:
     html: str
     text: str
     reply_author: dict | None
+    images: dict[str, bytes]  # content id -> embedded attachment
 
 
 def message_link(guild_id: str, channel_id: str, message_id: str) -> str:
@@ -120,7 +124,27 @@ def render_reply(digest: Digest, message: dict, reply: dict, names: dict) -> tup
     return reply_html, f"@{name} ({url}):\n{render_plain(body, names)}\n\n"
 
 
-def render_attachments(attachments: list[dict]) -> tuple[str, str]:
+def render_images(attachments: list[dict], images: dict[str, bytes], url: str) -> str:
+    """Embedded images. Each opens the message, because file links expire."""
+    rendered = []
+    for attachment in attachments:
+        if attachment.get("id") not in images:
+            continue
+        width, height = attachment.get("width"), attachment.get("height")
+        scale = min(1, IMAGE_BOX[0] / width, IMAGE_BOX[1] / height) if width and height else 0
+        shown = max(1, round(width * scale)) if scale else IMAGE_BOX[0]
+        rendered.append(
+            f'<a href="{url}" style="display:block;margin:8px 0 0 0">'
+            f'<img src="cid:image-{attachment["id"]}@{CID_DOMAIN}" width="{shown}" '
+            f'alt="{html.escape(attachment.get("filename") or "image")}" '
+            f'style="width:{shown}px;max-width:100%;height:auto;border-radius:6px;display:block">'
+            "</a>"
+        )
+    return "".join(rendered)
+
+
+def render_attachments(attachments: list[dict], images: dict[str, bytes]) -> tuple[str, str]:
+    """Links to the files. The HTML leaves out images that it shows directly."""
     rows, lines = [], []
     for attachment in attachments:
         name = attachment.get("filename") or "attachment"
@@ -129,22 +153,26 @@ def render_attachments(attachments: list[dict]) -> tuple[str, str]:
             filter(None, (attachment.get("content_type"), human_size(attachment.get("size"))))
         )
         if url:
+            lines.append(f"- {name} {meta}\n  {url}")
+        else:
+            lines.append(f"- {name} (link expired, open the message in Fluxer)")
+        if attachment.get("id") in images:
+            continue
+        if url:
             rows.append(
                 f'<li style="margin:4px 0">{link(url, name)}'
                 f'<span style="color:#8a8998;font-size:12px"> {html.escape(meta)}</span></li>'
             )
-            lines.append(f"- {name} {meta}\n  {url}")
         else:
             rows.append(
                 f'<li style="margin:4px 0">{html.escape(name)} '
                 '<span style="color:#8a8998">(expired, open in Fluxer)</span></li>'
             )
-            lines.append(f"- {name} (link expired, open the message in Fluxer)")
     note = (
         '<div style="font-size:11px;color:#9a99a8;margin-top:4px">File links expire after '
         "about 24 hours; the message link always works.</div>"
     )
-    text = "\nAttachments:\n" + "\n".join(lines) if lines else ""
+    text = "\n\nAttachments:\n" + "\n".join(lines) if lines else ""
     return link_section("Attachments", rows, note), text
 
 
@@ -165,11 +193,15 @@ def render_embeds(embeds: list[dict]) -> tuple[str, str]:
             else f'<li style="margin:4px 0">{heading}</li>'
         )
         lines.append("- " + "\n  ".join(filter(None, (title, url, description))))
-    text = "\nLinks:\n" + "\n".join(lines) if lines else ""
+    text = "\n\nLinks:\n" + "\n".join(lines) if lines else ""
     return link_section("Links", rows), text
 
 
-def render_card(digest: Digest, message: dict, reply: dict | None) -> Card:
+def render_card(
+    digest: Digest, message: dict, reply: dict | None, images: dict[str, bytes] | None = None
+) -> Card:
+    """Render one message. ``images`` maps attachment ids to image data to embed."""
+    images = images or {}
     content = message_text(message)
     stickers = "".join(f"\n[Sticker: {s.get('name')}]" for s in media(message, "stickers"))
     content = (content + stickers).strip()
@@ -178,10 +210,18 @@ def render_card(digest: Digest, message: dict, reply: dict | None) -> Card:
     channel = f"#{digest.channel_names.get(channel_id) or channel_id}"
     posted = format_time(message.get("timestamp", ""), digest.timezone)
     names = mention_names(message, reply)
+    attachments = media(message, "attachments")
 
     reply_html, reply_text = render_reply(digest, message, reply, names) if reply else ("", "")
-    attachments_html, attachments_text = render_attachments(media(message, "attachments"))
+    attachments_html, attachments_text = render_attachments(attachments, images)
+    images_html = render_images(attachments, images, url)
     embeds_html, embeds_text = render_embeds(media(message, "embeds"))
+
+    has_media = attachments_text or embeds_text
+    text_html = render_html(content, names) or ("" if has_media else NO_TEXT_HTML)
+    if text_html:
+        text_html = f'<div style="font-size:15px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere">{text_html}</div>'
+    text_plain = render_plain(content, names) or ("" if has_media else "(no text)")
 
     card_html = f"""
     <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;margin:0 0 16px 0">
@@ -190,34 +230,37 @@ def render_card(digest: Digest, message: dict, reply: dict | None) -> Card:
         <td{' colspan="2"' if reply else ""} style="width:48px;padding:0;vertical-align:top">{avatar_img("avatar", 40)}</td>
         <td style="padding:0;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere">
           <div style="font-size:15px;font-weight:700;color:#3b2fb3;line-height:1.35;margin:0 0 4px 0">{html.escape(digest.author_name)} <span style="font-size:12px;font-weight:400;color:#8a8998">&middot; {html.escape(channel)} &middot; {html.escape(posted)} &middot; <a href="{url}" style="color:#5b57e0;text-decoration:none">open</a></span></div>
-          <div style="font-size:15px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere">{render_html(content, names) or NO_TEXT_HTML}</div>
-          {attachments_html}{embeds_html}
+          {text_html}
+          {images_html}{attachments_html}{embeds_html}
         </td>
       </tr>
     </table>"""
     card_text = (
         f"{digest.author_name} · {channel} · {posted} · open: {url}\n"
-        f"{reply_text}{render_plain(content, names) or '(no text)'}\n"
-        f"{attachments_text}{embeds_text}"
+        f"{reply_text}{text_plain}{attachments_text}{embeds_text}"
     )
-    return Card(card_html, card_text, (reply or {}).get("author"))
+    embedded = {f"image-{image_id}": data for image_id, data in images.items()}
+    return Card(card_html, card_text, (reply or {}).get("author"), embedded)
 
 
 def split_cards(cards: list[Card]) -> list[list[Card]]:
     """Consecutive groups of cards that each fit in one email."""
     groups: list[list[Card]] = []
-    size = 0
+    size = image_size = 0
     for card in cards:
+        card_images = sum(map(len, card.images.values()))
         card_size = len(card.html.encode()) + 100  # divider and line breaks
         if (
             not groups
             or len(groups[-1]) == MAX_MESSAGES_PER_EMAIL
             or size + card_size > MAX_CARDS_BYTES
+            or image_size + card_images > MAX_IMAGE_BYTES
         ):
             groups.append([])
-            size = 0
+            size = image_size = 0
         groups[-1].append(card)
         size += card_size
+        image_size += card_images
     return groups
 
 
@@ -264,13 +307,16 @@ def compose_digest(
     reply_ids = {card.reply_author["id"] for card in cards if (card.reply_author or {}).get("id")}
     images = {"avatar": avatar}
     images.update({f"reply-avatar-{uid}": reply_avatars[uid] for uid in sorted(reply_ids)})
+    for card in cards:
+        images.update(card.images)
     for cid, data in images.items():
+        subtype = image_subtype(data) or "png"
         html_part.add_related(
             data,
             maintype="image",
-            subtype="png",
+            subtype=subtype,
             cid=f"<{cid}@{CID_DOMAIN}>",
-            filename=f"{cid}.png",
+            filename=f"{cid}.{subtype}",
             disposition="inline",
         )
     return msg
