@@ -1,0 +1,45 @@
+services:
+  fluxer-message-notifier:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fluxer-message-notifier:latest
+    container_name: fluxer-message-notifier
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Bratislava}
+      FLUXER_USER_IDS: ${FLUXER_USER_IDS:?Set FLUXER_USER_IDS in the stack environment}
+      FLUXER_GUILD_IDS: ${FLUXER_GUILD_IDS:-}
+      FLUXER_INVITES: ${FLUXER_INVITES:-}
+      FLUXER_TOKEN: ${FLUXER_TOKEN:-}
+      FLUXER_EMAIL_ADDRESS: ${FLUXER_EMAIL_ADDRESS:?Set FLUXER_EMAIL_ADDRESS in the stack environment}
+      FLUXER_EMAIL_PASSWORD: ${FLUXER_EMAIL_PASSWORD:?Set FLUXER_EMAIL_PASSWORD in the stack environment}
+      FLUXER_EMAIL_TO: ${FLUXER_EMAIL_TO:?Set FLUXER_EMAIL_TO in the stack environment}
+      FLUXER_SMTP_HOST: ${FLUXER_SMTP_HOST:-smtp.gmail.com}
+      FLUXER_SMTP_PORT: ${FLUXER_SMTP_PORT:-587}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-10800}
+      FLUXER_STATE_FILE: /app/data/state.json
+    volumes:
+      - data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python3", "-m", "fluxer_notifier", "--healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+
+volumes:
+  data:
+    name: ${FLUXER_DATA_VOLUME:-fluxer-message-notifier-data}

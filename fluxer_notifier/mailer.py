@@ -1,0 +1,53 @@
+"""Outgoing email."""
+
+from __future__ import annotations
+
+import os
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
+
+from .config import Config
+from .log import log
+
+FROM_NAME = "Fluxer Monitor"
+
+
+class SmtpMailer:
+    def __init__(self, config: Config):
+        self.config = config
+
+    def new_message(self, subject: str, text: str) -> EmailMessage:
+        msg = EmailMessage()
+        msg["Subject"] = " ".join(subject.split())
+        msg["From"] = formataddr((FROM_NAME, self.config.smtp_user))
+        msg["To"] = self.config.email_to
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid(domain="fluxer-monitor.local")
+        msg.set_content(text)
+        return msg
+
+    def send(self, msg: EmailMessage) -> None:
+        config = self.config
+        with smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=30) as smtp:
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.login(config.smtp_user, config.smtp_password)
+            smtp.send_message(msg)
+
+
+class FileMailer(SmtpMailer):
+    """Writes .eml files instead of sending, for --dry-run."""
+
+    def __init__(self, config: Config, directory: str):
+        super().__init__(config)
+        self.directory = directory
+        self.count = 0
+
+    def send(self, msg: EmailMessage) -> None:
+        self.count += 1
+        os.makedirs(self.directory, exist_ok=True)
+        path = os.path.join(self.directory, f"{self.count:03d}.eml")
+        with open(path, "wb") as fh:
+            fh.write(msg.as_bytes())
+        log(f"dry run: wrote {path}")
