@@ -109,7 +109,7 @@ class DigestTest(unittest.TestCase):
 class AttachmentImageTest(unittest.TestCase):
     def load(self, response=b"\xff\xd8\xff", **overrides):
         with mock.patch("fluxer_notifier.images.download", side_effect=[response]) as download:
-            data = load_attachment_image({**IMAGE, **overrides})
+            data = load_attachment_image({**IMAGE, **overrides}, 1000)
         return data, [call.args[0] for call in download.call_args_list]
 
     def test_large_images_are_resized_and_small_ones_kept(self):

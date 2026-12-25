@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from fluxer_notifier import __main__ as cli
-from fluxer_notifier import session
+from fluxer_notifier import notifier, session
 from fluxer_notifier.fluxer import ApiError, FluxerClient
 from fluxer_notifier.notifier import Notifier
 from tests.helpers import FakeClient, FakeMailer, bodies, make_config, make_message
@@ -60,6 +60,17 @@ class PollTest(unittest.TestCase):
             mailer.subjects, ["Fluxer monitor active", "Workshop | New messages from Ada (1)"]
         )
         self.assertNotIn("Ada in", mailer.sent[0].get_content())
+
+    def test_images_beyond_the_memory_budget_are_linked(self):
+        self.poll()
+        self.client.messages += [
+            make_message(n, attachments=[{"id": str(n), "filename": "a.png", "url": "https://x/a"}])
+            for n in range(102, 105)
+        ]
+        loaded = mock.patch.object(notifier, "load_attachment_image", return_value=bytes(60))
+        with loaded, mock.patch.object(notifier, "MAX_DIGEST_IMAGE_BYTES", 100):
+            _plain, html = bodies(self.poll().sent[0])
+        self.assertEqual((html.count("cid:image-"), html.count('href="https://x/a"')), (2, 1))
 
     def test_lost_membership_fails_instead_of_reporting_nothing(self):
         self.client.joined = {"7": "Other"}

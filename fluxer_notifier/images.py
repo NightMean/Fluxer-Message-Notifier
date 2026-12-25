@@ -20,7 +20,7 @@ def image_subtype(data: bytes) -> str | None:
     return next((name for magic, name in SIGNATURES.items() if data.startswith(magic)), None)
 
 
-def load_attachment_image(attachment: dict) -> bytes | None:
+def load_attachment_image(attachment: dict, max_bytes: int) -> bytes | None:
     """An attached image to embed, or None when it can only be linked.
 
     Small files keep their original bytes, so GIFs stay animated and transparency
@@ -39,7 +39,7 @@ def load_attachment_image(attachment: dict) -> bytes | None:
         width = min(attachment.get("width") or RESIZED_WIDTH, RESIZED_WIDTH)
         url += ("&" if "?" in url else "?") + f"width={width}&format=jpeg&quality=high"
     try:
-        data = download(url)
+        data = download(url, max_bytes)
     except Exception as exc:  # noqa: BLE001 - the email links the file instead
         log(f"image download failed ({exc}); linking {attachment.get('filename')}")
         return None

@@ -19,6 +19,7 @@ MAX_SEARCH_PAGES = 400  # API limit
 SEARCH_PAGE_DELAY = 0.5  # the rate limit is 20 searches per 10 seconds
 REQUEST_ATTEMPTS = 4
 MAX_RETRY_WAIT = 60
+MAX_DOWNLOAD_BYTES = 5_000_000
 FORWARD = 1  # message reference type
 USER_MESSAGE_TYPES = (0, 19)  # ordinary messages and replies; the rest are system notices
 
@@ -56,10 +57,14 @@ def retry_wait(error: ApiError, attempt: int) -> float:
     return 2.0 * (attempt + 1)
 
 
-def download(url: str, timeout: int = 20) -> bytes:
+def download(url: str, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
+    """Fetch a small file, refusing bodies larger than ``max_bytes``."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as resp:
-        return resp.read()
+    with urllib.request.urlopen(request, timeout=20) as resp:
+        data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"response is larger than {max_bytes} bytes")
+    return data
 
 
 class FluxerClient:

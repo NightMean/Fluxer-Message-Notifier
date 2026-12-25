@@ -9,13 +9,14 @@ from dataclasses import dataclass
 from .config import Config
 from .digest import (
     MAX_IMAGE_BYTES,
+    Card,
     Digest,
     compose_digest,
     media,
     render_card,
     split_cards,
 )
-from .fluxer import FORWARD, ApiError, FluxerClient, snowflake_at
+from .fluxer import FORWARD, MAX_DOWNLOAD_BYTES, ApiError, FluxerClient, snowflake_at
 from .images import AvatarLoader, load_attachment_image
 from .log import log
 from .mailer import SmtpMailer
@@ -24,6 +25,7 @@ from .state import watch_key
 from .text import display_name
 
 LOOKBACK_SECONDS = 7 * 24 * 3600
+MAX_DIGEST_IMAGE_BYTES = 60_000_000  # held in memory at once; further images are linked
 
 
 @dataclass(frozen=True)
@@ -180,7 +182,12 @@ class Notifier:
             timezone=self.config.timezone,
         )
         avatar = self.avatars.for_member(guild.id, member, 96)
-        cards = [render_card(digest, m, self.find_reply(m), self.load_images(m)) for m in messages]
+        cards: list[Card] = []
+        budget = MAX_DIGEST_IMAGE_BYTES
+        for message in messages:
+            images = self.load_images(message, min(budget, MAX_IMAGE_BYTES))
+            budget -= sum(map(len, images.values()))
+            cards.append(render_card(digest, message, self.find_reply(message), images))
         groups = split_cards(cards)
         remaining = [m["id"] for m in messages]
         for part, group in enumerate(groups, start=1):
@@ -209,13 +216,16 @@ class Notifier:
             return None
         return self.client.message(message["channel_id"], reference["message_id"])
 
-    def load_images(self, message: dict) -> dict[str, bytes]:
-        """Images to embed, by attachment id, up to what one email can hold."""
+    def load_images(self, message: dict, budget: int) -> dict[str, bytes]:
+        """Images to embed, by attachment id, using at most ``budget`` bytes."""
         images: dict[str, bytes] = {}
         for attachment in media(message, "attachments"):
-            data = load_attachment_image(attachment)
-            if data and sum(map(len, images.values())) + len(data) <= MAX_IMAGE_BYTES:
+            if budget <= 0:
+                break
+            data = load_attachment_image(attachment, min(budget, MAX_DOWNLOAD_BYTES))
+            if data:
                 images[attachment["id"]] = data
+                budget -= len(data)
         return images
 
     def mark_notified(self, message_ids: list[str]) -> None:

@@ -61,6 +61,14 @@ class RequestTest(unittest.TestCase):
         self.assertEqual((result.code, calls), ("NETWORK", 1))
 
 
+class DownloadTest(unittest.TestCase):
+    def test_oversized_response_is_refused_without_reading_it_all(self):
+        body = io.BytesIO(bytes(1000))
+        with mock.patch("urllib.request.urlopen", return_value=body):
+            with self.assertRaisesRegex(ValueError, "larger than 10 bytes"):
+                fluxer.download("https://cdn.example/x", max_bytes=10)
+
+
 class SearchTest(unittest.TestCase):
     def search(self, pages):
         client = fluxer.FluxerClient("https://api.example/v1", token="t")
