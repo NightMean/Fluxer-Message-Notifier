@@ -1,7 +1,7 @@
 import unittest
 
 from fluxer_notifier.avatars import default_avatar
-from fluxer_notifier.digest import compose_digest, render_card
+from fluxer_notifier.digest import MAX_CARDS_BYTES, compose_digest, render_card, split_cards
 from fluxer_notifier.mailer import SmtpMailer
 from fluxer_notifier.text import human_size, render_html, replace_emojis
 from tests.helpers import FIRST_ID, bodies, make_config, make_digest, make_message
@@ -45,6 +45,27 @@ class DigestTest(unittest.TestCase):
         self.assertLess(html.index(REPLY["content"]), html.index("ada (nick)"))
         self.assertIn("https://fluxer.com/channels/1/2/9", html)
 
+    def test_forwarded_message_shows_its_text_and_files(self):
+        snapshot = {
+            "content": "original text",
+            "attachments": [{"filename": "map.png", "url": "https://cdn.example/map.png"}],
+        }
+        plain, html = bodies(
+            compose((make_message(10, content="", message_snapshots=[snapshot]), None))
+        )
+        for body in (plain, html):
+            self.assertIn("original text", body)
+            self.assertIn("https://cdn.example/map.png", body)
+            self.assertNotIn("(no text)", body)
+
+    def test_large_digest_is_split_below_the_gmail_clipping_size(self):
+        digest = make_digest()
+        cards = [render_card(digest, make_message(i, "ü" * 2000), None) for i in range(60)]
+        groups = split_cards(cards)
+        self.assertEqual([card for group in groups for card in group], cards)
+        for group in groups:
+            self.assertLessEqual(sum(len(c.html.encode()) for c in group), MAX_CARDS_BYTES)
+
     def test_parts_are_numbered(self):
         middle = compose((make_message(10), None), part=2, parts=3)
         last = compose((make_message(10), None), part=3, parts=3)
@@ -64,6 +85,14 @@ class TextTest(unittest.TestCase):
         out = render_html("see https://example.com/a?b=1&c=2 <b>", {})
         self.assertIn('<a href="https://example.com/a?b=1&amp;c=2"', out)
         self.assertIn("&lt;b&gt;", out)
+
+    def test_sentence_punctuation_is_not_part_of_a_link(self):
+        for text, url in (
+            ("(see https://example.com/a).", "https://example.com/a"),
+            ("[docs](https://example.com/b)", "https://example.com/b"),
+            ("https://example.com/c_(d)", "https://example.com/c_(d)"),
+        ):
+            self.assertIn(f'href="{url}"', render_html(text, {}))
 
     def test_mentions_resolve_to_names(self):
         self.assertEqual(render_html("hi <@42>", {"42": "A & B"}), "hi @A &amp; B")

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from .avatars import AvatarLoader
 from .config import Config
 from .digest import Digest, compose_digest, render_card, split_cards
-from .fluxer import ApiError, FluxerClient, snowflake_at
+from .fluxer import FORWARD, ApiError, FluxerClient, snowflake_at
 from .log import log
 from .mailer import SmtpMailer
 from .session import open_session
@@ -198,7 +198,7 @@ class Notifier:
         if "referenced_message" in message:
             return message["referenced_message"]
         reference = message.get("message_reference") or {}
-        if not reference.get("message_id"):
+        if reference.get("type") == FORWARD or not reference.get("message_id"):
             return None
         return self.client.message(message["channel_id"], reference["message_id"])
 

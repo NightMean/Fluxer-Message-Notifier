@@ -12,6 +12,7 @@ from .config import Config
 from .log import log
 
 FROM_NAME = "Fluxer Monitor"
+IMPLICIT_TLS_PORT = 465
 
 
 class SmtpMailer:
@@ -30,8 +31,16 @@ class SmtpMailer:
 
     def send(self, msg: EmailMessage) -> None:
         config = self.config
-        with smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=30) as smtp:
-            smtp.starttls(context=ssl.create_default_context())
+        context = ssl.create_default_context()
+        if config.smtp_port == IMPLICIT_TLS_PORT:
+            smtp = smtplib.SMTP_SSL(
+                config.smtp_host, config.smtp_port, timeout=30, context=context
+            )
+        else:
+            smtp = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=30)
+        with smtp:
+            if config.smtp_port != IMPLICIT_TLS_PORT:
+                smtp.starttls(context=context)
             smtp.login(config.smtp_user, config.smtp_password)
             smtp.send_message(msg)
 

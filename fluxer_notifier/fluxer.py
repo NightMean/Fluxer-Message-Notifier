@@ -19,6 +19,7 @@ MAX_SEARCH_PAGES = 400  # API limit
 SEARCH_PAGE_DELAY = 0.5  # the rate limit is 20 searches per 10 seconds
 REQUEST_ATTEMPTS = 4
 MAX_RETRY_WAIT = 60
+FORWARD = 1  # message reference type
 USER_MESSAGE_TYPES = (0, 19)  # ordinary messages and replies; the rest are system notices
 
 

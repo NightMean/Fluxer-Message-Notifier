@@ -52,17 +52,31 @@ def resolve_mentions(text: str, names: dict[str, str]) -> str:
     return MENTION_RE.sub(lambda m: "@" + names.get(m.group(1), m.group(0)), text)
 
 
+def split_url(match: str) -> tuple[str, str]:
+    """Separate a matched URL from punctuation that belongs to the sentence."""
+    end = len(match)
+    while end:
+        char = match[end - 1]
+        unbalanced = char == ")" and match.count(")", 0, end) > match.count("(", 0, end)
+        if not (char in ".,;!?*]" or unbalanced):
+            break
+        end -= 1
+    return match[:end], match[end:]
+
+
 def link(url: str, label: str | None = None) -> str:
     return f'<a href="{html.escape(url)}" style="color:#5b57e0">{html.escape(label or url)}</a>'
 
 
 def render_html(text: str, names: dict[str, str]) -> str:
     """Resolve mentions, escape, link URLs and convert emoji shortcodes."""
-    parts = URL_RE.split(resolve_mentions(text, names))
-    return "".join(
-        link(part) if index % 2 else html.escape(replace_emojis(part))
-        for index, part in enumerate(parts)
-    )
+    rendered = []
+    for index, part in enumerate(URL_RE.split(resolve_mentions(text, names))):
+        if index % 2:
+            url, part = split_url(part)
+            rendered.append(link(url))
+        rendered.append(html.escape(replace_emojis(part)))
+    return "".join(rendered)
 
 
 def render_plain(text: str, names: dict[str, str]) -> str:

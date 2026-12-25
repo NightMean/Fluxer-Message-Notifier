@@ -9,11 +9,11 @@ the configured user IDs and sends one digest email per user and community:
 
 - Messages are listed newest first with channel, time, author avatar and nickname, and a link
   that opens the message in Fluxer.
-- Replies quote the full message they answer.
+- Replies quote the full message they answer, and forwards show the forwarded text and files.
 - Attachments and link previews are linked, never downloaded. File links expire after about
   24 hours; message links do not.
 - Every message is emailed once, also when Fluxer's search index publishes it late.
-- Large runs are split into numbered emails.
+- Large runs are split into numbered emails, small enough that Gmail does not cut them off.
 
 When you add a user or community, messages from before that moment are not emailed. You get one
 "Fluxer monitor active" email that lists what is now being watched.
@@ -46,7 +46,7 @@ Settings are environment variables. The notifier validates them at startup and l
 | `FLUXER_TOKEN` | empty | Session token of an existing Fluxer account. See [Account](#account). |
 | `FLUXER_EMAIL_ADDRESS` / `FLUXER_EMAIL_PASSWORD` | required | Sender account. For Gmail, use an App Password made for this notifier. |
 | `FLUXER_EMAIL_TO` | required | Recipient, or several separated by commas. |
-| `FLUXER_SMTP_HOST` / `FLUXER_SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. |
+| `FLUXER_SMTP_HOST` / `FLUXER_SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. Port 465 uses TLS from the start, any other port STARTTLS. |
 | `POLL_INTERVAL_SECONDS` | `10800` | Seconds between polls. |
 | `TZ` | `UTC` (Compose: `Europe/Bratislava`) | Time zone of the times in emails. |
 | `FLUXER_STATE_FILE` | `data/state.json` (Compose: in the volume) | State file. |

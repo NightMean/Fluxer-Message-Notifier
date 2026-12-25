@@ -21,6 +21,7 @@ from .text import (
 )
 
 MAX_MESSAGES_PER_EMAIL = 50
+MAX_CARDS_BYTES = 95_000  # Gmail cuts off messages whose HTML exceeds about 102 KB
 CID_DOMAIN = "fluxer-monitor"
 NO_TEXT_HTML = '<span style="color:#8a8998">(no text)</span>'
 
@@ -67,10 +68,30 @@ def link_section(title: str, rows: list[str], note: str = "") -> str:
     )
 
 
+def message_text(message: dict) -> str:
+    """The text of a message, with the text of a forwarded one below a marker."""
+    parts = [message.get("content") or ""]
+    for snapshot in message.get("message_snapshots") or []:
+        parts.append("[Forwarded message]\n" + (snapshot.get("content") or ""))
+    return "\n".join(part.strip() for part in parts if part.strip())
+
+
+def media(message: dict, field: str) -> list[dict]:
+    """Attachments, embeds or stickers of a message and of what it forwards."""
+    sources = [message, *(message.get("message_snapshots") or [])]
+    return [item for source in sources for item in source.get(field) or []]
+
+
+def media_summary(message: dict) -> str:
+    names = [item.get("filename") or "attachment" for item in media(message, "attachments")]
+    names += [f"sticker {item.get('name')}" for item in media(message, "stickers")]
+    return f"({', '.join(names)})" if names else ""
+
+
 def render_reply(digest: Digest, message: dict, reply: dict, names: dict) -> tuple[str, str]:
     """Rows above the card, joined to it by an elbow line at the avatar's centre."""
     url = message_link(digest.guild_id, message["channel_id"], reply["id"])
-    body = (reply.get("content") or "").strip() or "(no text)"
+    body = message_text(reply) or media_summary(reply) or "(no text)"
     author = reply.get("author") or {}
     name = display_name(author)
     avatar = avatar_img(f"reply-avatar-{author['id']}", 16) if author.get("id") else ""
@@ -131,16 +152,27 @@ def render_embeds(embeds: list[dict]) -> tuple[str, str]:
     rows, lines = [], []
     for embed in embeds:
         url = embed.get("url")
-        if url:
-            title = embed.get("title") or embed.get("type") or "embed"
-            rows.append(f'<li style="margin:4px 0">{link(url, title)}</li>')
-            lines.append(f"- {title}: {url}")
+        title = embed.get("title") or ""
+        # Bots put their text in rich embeds; other types are previews of links in the message.
+        description = (embed.get("description") or "") if embed.get("type") == "rich" else ""
+        if not (url or title or description):
+            continue
+        heading = link(url, title or embed.get("type") or "embed") if url else html.escape(title)
+        rows.append(
+            f'<li style="margin:4px 0">{heading}'
+            f'<div style="white-space:pre-wrap">{render_html(description, {})}</div></li>'
+            if description
+            else f'<li style="margin:4px 0">{heading}</li>'
+        )
+        lines.append("- " + "\n  ".join(filter(None, (title, url, description))))
     text = "\nLinks:\n" + "\n".join(lines) if lines else ""
     return link_section("Links", rows), text
 
 
 def render_card(digest: Digest, message: dict, reply: dict | None) -> Card:
-    content = (message.get("content") or "").strip()
+    content = message_text(message)
+    stickers = "".join(f"\n[Sticker: {s.get('name')}]" for s in media(message, "stickers"))
+    content = (content + stickers).strip()
     channel_id = message["channel_id"]
     url = message_link(digest.guild_id, channel_id, message["id"])
     channel = f"#{digest.channel_names.get(channel_id) or channel_id}"
@@ -148,8 +180,8 @@ def render_card(digest: Digest, message: dict, reply: dict | None) -> Card:
     names = mention_names(message, reply)
 
     reply_html, reply_text = render_reply(digest, message, reply, names) if reply else ("", "")
-    attachments_html, attachments_text = render_attachments(message.get("attachments") or [])
-    embeds_html, embeds_text = render_embeds(message.get("embeds") or [])
+    attachments_html, attachments_text = render_attachments(media(message, "attachments"))
+    embeds_html, embeds_text = render_embeds(media(message, "embeds"))
 
     card_html = f"""
     <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;margin:0 0 16px 0">
@@ -173,8 +205,20 @@ def render_card(digest: Digest, message: dict, reply: dict | None) -> Card:
 
 def split_cards(cards: list[Card]) -> list[list[Card]]:
     """Consecutive groups of cards that each fit in one email."""
-    size = MAX_MESSAGES_PER_EMAIL
-    return [cards[index : index + size] for index in range(0, len(cards), size)]
+    groups: list[list[Card]] = []
+    size = 0
+    for card in cards:
+        card_size = len(card.html.encode()) + 100  # divider and line breaks
+        if (
+            not groups
+            or len(groups[-1]) == MAX_MESSAGES_PER_EMAIL
+            or size + card_size > MAX_CARDS_BYTES
+        ):
+            groups.append([])
+            size = 0
+        groups[-1].append(card)
+        size += card_size
+    return groups
 
 
 def compose_digest(
