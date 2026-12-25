@@ -14,6 +14,7 @@ from .config import Config, ConfigError, load_config, read_env_file
 from .fluxer import ApiError
 from .log import log
 from .mailer import FileMailer, SmtpMailer
+from .monitors import load_monitors
 from .notifier import Notifier
 from .state import StateError, load_state, save_state
 
@@ -66,8 +67,11 @@ class FailureReporter:
 def poll_once(config: Config, mailer: SmtpMailer, reporter: FailureReporter) -> bool:
     """Run one poll and report a failure. Returns whether it succeeded."""
     try:
+        # Read again for every poll, so that edits need no restart.
+        watched = load_monitors(config.monitors_file)
         state = load_state(config.state_file)
-        Notifier(config, state, mailer, lambda: save_state(config.state_file, state)).poll()
+        save = lambda: save_state(config.state_file, state)  # noqa: E731
+        Notifier(config, watched, state, mailer, save).poll()
         reporter.clear(state)
         return True
     except Exception as exc:  # noqa: BLE001 - report and fail the run
@@ -78,8 +82,15 @@ def poll_once(config: Config, mailer: SmtpMailer, reporter: FailureReporter) -> 
 
 def describe_failure(exc: Exception) -> tuple[str, str, str]:
     """Kind (for rate limiting), subject and text of the error email."""
+    if isinstance(exc, ConfigError):
+        return (
+            "config",
+            "Fluxer monitor configuration error",
+            f"No monitor runs until this is fixed. The next poll reads the file again.\n\n{exc}",
+        )
+    notes = "\n".join(getattr(exc, "__notes__", []))
     if isinstance(exc, ApiError):
-        detail = f"Error: {exc}\n{exc.body}"
+        detail = f"{notes}\nError: {exc}\n{exc.body}"
         if exc.status == 401:
             return (
                 "auth",
@@ -90,12 +101,13 @@ def describe_failure(exc: Exception) -> tuple[str, str, str]:
         if exc.code in ("UNKNOWN_GUILD", "UNKNOWN_CHANNEL"):
             return (
                 "access",
-                "Fluxer monitor lost access to community",
-                "The notifier can no longer read a watched community. Check in Fluxer that its "
-                f"account is still a member and is verified there.\n\n{detail}",
+                "Fluxer monitor cannot read a server",
+                "The notifier cannot read a watched server or channel. Check the monitors file, and "
+                f"in Fluxer that the notifier's account is a verified member there.\n\n{detail}",
             )
+    body = f"\n{exc.body}" if isinstance(exc, ApiError) else ""
     trace = "".join(traceback.format_exception(exc))[-4000:]
-    return "error", "Fluxer monitor error", f"The notifier failed during a poll.\n\n{trace}"
+    return "error", "Fluxer monitor error", f"The notifier failed during a poll.\n\n{trace}{body}"
 
 
 def dry_run(config: Config, directory: str) -> int:
@@ -104,7 +116,8 @@ def dry_run(config: Config, directory: str) -> int:
         print("--dry-run needs a session: set FLUXER_TOKEN or poll once first", file=sys.stderr)
         return 2
     state["last_register_at"] = time.time()  # never replace the account in a dry run
-    Notifier(config, state, FileMailer(config, directory), lambda: None).poll()
+    watched = load_monitors(config.monitors_file)
+    Notifier(config, watched, state, FileMailer(config, directory), lambda: None).poll()
     return 0
 
 
@@ -157,7 +170,7 @@ def healthcheck(config: Config) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="fluxer_notifier",
-        description="Email new Fluxer messages from selected users. Polls once by default.",
+        description="Email new Fluxer messages that match your monitors. Polls once by default.",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--loop", action="store_true", help="poll every POLL_INTERVAL_SECONDS")
@@ -179,7 +192,7 @@ def main() -> int:
     if args.healthcheck:
         return healthcheck(config)
     log(
-        f"Fluxer Message Notifier {__version__}: watching {len(config.users)} user(s), "
+        f"Fluxer Message Notifier {__version__}: monitors from {config.monitors_file}, "
         f"interval {config.poll_interval}s"
     )
     if args.dry_run:

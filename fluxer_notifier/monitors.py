@@ -1,0 +1,229 @@
+"""The monitors file: which searches to run and where to email their results."""
+
+from __future__ import annotations
+
+import itertools
+import math
+import re
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from .config import ConfigError
+
+MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
+
+
+def snowflake(value: object) -> str:
+    text = str(value).strip()
+    if isinstance(value, bool) or not (text.isascii() and text.isdigit()):
+        raise ValueError(f"expected a numeric ID, received {value!r}")
+    return text
+
+
+def text(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"expected text, received {value!r}")
+    return " ".join(value.split())
+
+
+def hostname(value: object) -> str:
+    host = text(value).lower()
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+        raise ValueError(f"expected a host name such as youtu.be, received {value!r}")
+    return host
+
+
+def extension(value: object) -> str:
+    return text(value).lower().removeprefix(".")
+
+
+def address(value: object) -> str:
+    email = text(value)
+    if "@" not in email:
+        raise ValueError(f"expected an email address, received {value!r}")
+    return email
+
+
+def one_of(**choices: str) -> Callable[[object], str]:
+    """Accept the names of ``choices`` and convert them to the API's values."""
+
+    def convert(value: object) -> str:
+        name = value.strip().lower() if isinstance(value, str) else value
+        if name not in choices:
+            raise ValueError(f"expected one of {', '.join(choices)}, received {value!r}")
+        return choices[name]
+
+    return convert
+
+
+CONTENT = one_of(
+    image="image",
+    video="video",
+    sound="sound",
+    file="file",
+    link="link",
+    embed="embed",
+    sticker="sticker",
+    forward="snapshot",
+)
+AUTHOR = one_of(user="user", bot="bot", webhook="webhook")
+EMBED = one_of(article="article", image="image", video="video")
+
+
+@dataclass(frozen=True)
+class Filter:
+    api: str  # field of the search request
+    convert: Callable[[object], str] | None  # None: a true or false setting
+    limit: int = 0
+    # The API requires every listed value. Search once per value, so that any is enough.
+    split: bool = False
+
+
+# Only fields that were seen to work: the API silently ignores ones it does not know.
+FILTERS = {
+    "users": Filter("author_id", snowflake, 100),
+    "exclude_users": Filter("exclude_author_id", snowflake, 100),
+    "author_types": Filter("author_type", AUTHOR, 20),
+    "exclude_author_types": Filter("exclude_author_type", AUTHOR, 20),
+    "channels": Filter("channel_ids", snowflake, 500),
+    "exclude_channels": Filter("exclude_channel_id", snowflake, 500),
+    "contains": Filter("exact_phrases", text, MAX_SEARCHES, split=True),
+    "contains_all": Filter("exact_phrases", text, 9),  # the API allows 10 with "contains"
+    "has": Filter("has", CONTENT, 20, split=True),
+    "has_all": Filter("has", CONTENT, 19),
+    "exclude_has": Filter("exclude_has", CONTENT, 20),
+    "mentions": Filter("mentions", snowflake, MAX_SEARCHES, split=True),
+    "exclude_mentions": Filter("exclude_mentions", snowflake, 100),
+    "link_hosts": Filter("link_hostname", hostname, MAX_SEARCHES, split=True),
+    "exclude_link_hosts": Filter("exclude_link_hostname", hostname, 100),
+    "file_types": Filter("attachment_extension", extension, MAX_SEARCHES, split=True),
+    "exclude_file_types": Filter("exclude_attachment_extension", extension, 50),
+    "file_names": Filter("attachment_filename", text, MAX_SEARCHES, split=True),
+    "exclude_file_names": Filter("exclude_attachment_filename", text, 100),
+    "embed_types": Filter("embed_type", EMBED, 20, split=True),
+    "exclude_embed_types": Filter("exclude_embed_type", EMBED, 20),
+    "embed_providers": Filter("embed_provider", text, MAX_SEARCHES, split=True),
+    "exclude_embed_providers": Filter("exclude_embed_provider", text, 50),
+    "mention_everyone": Filter("mention_everyone", None),
+    "pinned": Filter("pinned", None),
+}
+
+
+@dataclass(frozen=True)
+class Monitor:
+    name: str  # the email subject
+    servers: tuple[str, ...]  # empty: every joined server
+    email_to: str  # empty: the default recipient
+    filters: dict[str, list[str] | bool]
+
+    def searches(self) -> list[dict]:
+        """Search requests whose combined results are what this monitor matches."""
+        fixed: dict[str, list[str] | bool] = {}
+        choices = []
+        for name, value in self.filters.items():
+            api = FILTERS[name].api
+            if FILTERS[name].split:
+                choices.append([(api, item) for item in value])
+            else:
+                fixed[api] = value
+        bodies = []
+        for combination in itertools.product(*choices):
+            body = dict(fixed)
+            for api, item in combination:
+                body[api] = [*body.get(api, []), item]
+            bodies.append(body)
+        return bodies
+
+
+@dataclass(frozen=True)
+class MonitorFile:
+    monitors: tuple[Monitor, ...]
+    invites: tuple[str, ...]
+
+
+def read_list(table: dict, name: str, convert: Callable[[object], str]) -> list[str]:
+    """A list setting without duplicates. A single value counts as a list of one."""
+    value = table.get(name, [])
+    items = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(convert(item) for item in items))
+
+
+def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
+    def attempt(name: str, convert: Callable[[object], str]) -> list[str]:
+        try:
+            return read_list(table, name, convert)
+        except ValueError as exc:
+            problems.append(f"{where}: {name}: {exc}")
+            return []
+
+    for key in table.keys() - FILTERS.keys() - {"name", "servers", "email_to"}:
+        problems.append(f"{where}: unknown setting {key!r}")
+
+    filters: dict[str, list[str] | bool] = {}
+    for name, spec in FILTERS.items():
+        if name not in table:
+            continue
+        if spec.convert is None:
+            if isinstance(table[name], bool):
+                filters[name] = table[name]
+            else:
+                problems.append(f"{where}: {name}: expected true or false")
+            continue
+        values = attempt(name, spec.convert)
+        if len(values) > spec.limit:
+            problems.append(f"{where}: {name}: at most {spec.limit} values")
+        elif values:
+            filters[name] = values
+        elif table[name] == []:
+            # Dropping an emptied filter would match far more than was asked for.
+            problems.append(f"{where}: {name}: is empty; remove it to match everything")
+
+    monitor = Monitor(
+        name=" ".join(attempt("name", text)),
+        servers=tuple(attempt("servers", snowflake)),
+        email_to=", ".join(attempt("email_to", address)),
+        filters=filters,
+    )
+    if "name" not in table:
+        problems.append(f"{where}: name is required")
+    if "channels" in filters and len(monitor.servers) != 1:
+        problems.append(f"{where}: channels needs exactly one entry in servers")
+    searches = math.prod(len(filters[name]) for name in filters if FILTERS[name].split)
+    if searches > MAX_SEARCHES:
+        problems.append(
+            f"{where}: needs {searches} searches per server, one for each "
+            f"combination of listed values; at most {MAX_SEARCHES} are allowed"
+        )
+    return monitor
+
+
+def load_monitors(path: str) -> MonitorFile:
+    """Read the monitors file, reporting every problem in one error."""
+    try:
+        with open(path, encoding="utf-8-sig") as fh:  # Windows editors may add a BOM
+            data = tomllib.loads(fh.read())
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read the monitors file {path}: {exc}") from exc
+
+    problems = [f"unknown setting {key!r}" for key in data.keys() - {"invites", "monitor"}]
+    tables = data.get("monitor", [])
+    if not isinstance(tables, list) or not all(isinstance(table, dict) for table in tables):
+        problems.append("write each monitor below its own [[monitor]] line")
+        tables = []
+    elif not tables:
+        problems.append("add at least one [[monitor]]")
+    monitors = [
+        parse_monitor(table, problems, f"monitor {table.get('name') or number!r}")
+        for number, table in enumerate(tables, start=1)
+    ]
+    names = [monitor.name for monitor in monitors if monitor.name]
+    problems += [f"two monitors are named {n!r}" for n in dict.fromkeys(names) if names.count(n) > 1]
+    try:
+        invites = read_list(data, "invites", text)
+    except ValueError as exc:
+        problems.append(f"invites: {exc}")
+        invites = []
+    if problems:
+        raise ConfigError(f"invalid monitors file {path}:\n  - " + "\n  - ".join(problems))
+    return MonitorFile(tuple(monitors), tuple(invites))

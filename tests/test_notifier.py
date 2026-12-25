@@ -7,7 +7,33 @@ from fluxer_notifier import __main__ as cli
 from fluxer_notifier import notifier, session
 from fluxer_notifier.fluxer import ApiError, FluxerClient
 from fluxer_notifier.notifier import Notifier
-from tests.helpers import FakeClient, FakeMailer, bodies, make_config, make_message
+from tests.helpers import (
+    FakeClient,
+    FakeMailer,
+    bodies,
+    make_config,
+    make_message,
+    make_monitors,
+)
+
+
+ADA = """
+[[monitor]]
+name = "Workshop | New messages from Ada"
+users = ["10"]
+servers = ["1"]
+"""
+BOB = """
+[[monitor]]
+name = "Bob"
+users = ["20"]
+email_to = "bob-fan@example.com"
+"""
+
+
+def new_message(number, content="hello", user_id="10", **extra):
+    """A message that is newer than the start of the test."""
+    return make_message(number, content, user_id, age=-60, **extra)
 
 
 class PollTest(unittest.TestCase):
@@ -18,54 +44,84 @@ class PollTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.state = {"token": "t"}
 
-    def poll(self, *, fails_with=None, **env):
-        config = make_config(**env)
+    def poll(self, monitors=ADA, *, fails_with=None):
+        config = make_config()
         mailer = FakeMailer(config)
+        notifier = Notifier(config, make_monitors(monitors), self.state, mailer, lambda: None)
         if fails_with:
-            with self.assertRaisesRegex(ApiError, fails_with):
-                Notifier(config, self.state, mailer, lambda: None).poll()
-            return mailer
-        Notifier(config, self.state, mailer, lambda: None).poll()
+            with self.assertRaisesRegex(Exception, fails_with):
+                notifier.poll()
+        else:
+            notifier.poll()
         return mailer
 
     def test_first_poll_announces_and_later_polls_email_each_message_once(self):
         first = self.poll()
         self.assertEqual(first.subjects, ["Fluxer monitor active"])
-        self.assertIn("Ada in Ada's Workshop (1 recent messages)", first.sent[0].get_content())
+        self.assertIn("- Ada's Workshop: 1 in the last 7 days", first.sent[0].get_content())
 
         self.client.messages += [
-            make_message(102, "first"),
-            make_message(103, "second"),
-            make_message(104, "from bob", user_id="20"),
+            new_message(1, "first"),
+            new_message(3, "third"),
+            new_message(4, "from bob", user_id="20"),
         ]
         second = self.poll()
-        self.assertEqual(
-            second.subjects,
-            ["Workshop | New messages from Ada (2)", "Workshop | New messages from bob (1)"],
-        )
+        self.assertEqual(second.subjects, ["Workshop | New messages from Ada (2)"])
         plain, _html = bodies(second.sent[0])
-        self.assertLess(plain.index("second"), plain.index("first"))
+        self.assertLess(plain.index("third"), plain.index("first"))
+        self.client.messages.append(new_message(2, "indexed late"))
+        self.assertEqual(self.poll().subjects, ["Workshop | New messages from Ada (1)"])
         self.assertEqual(self.poll().subjects, [])
 
-    def test_late_indexed_message_is_still_emailed(self):
-        self.poll()
-        self.client.messages.append(make_message(50, "indexed late"))
-        self.assertEqual(self.poll().subjects, ["Workshop | New messages from Ada (1)"])
-
-    def test_added_user_does_not_backfill_or_delay_others(self):
-        self.poll(FLUXER_USER_IDS="10:Ada")
-        self.client.messages.append(make_message(102))
-        mailer = self.poll(FLUXER_USER_IDS="10:Ada,20:Bob")
+    def test_monitors_are_independent(self):
+        both = ADA + BOB + '[[monitor]]\nname = "Everyone"\ncontains = ["hello", "hell"]\n'
+        self.poll(both)
+        self.client.messages += [new_message(1), new_message(2, user_id="20")]
+        mailer = self.poll(both)
         self.assertEqual(
-            mailer.subjects, ["Fluxer monitor active", "Workshop | New messages from Ada (1)"]
+            [(msg["Subject"], msg["To"]) for msg in mailer.sent],
+            [
+                ("Workshop | New messages from Ada (1)", "owner@example.com"),
+                ("Bob (1)", "bob-fan@example.com"),
+                ("Everyone (2)", "owner@example.com"),
+            ],
         )
-        self.assertNotIn("Ada in", mailer.sent[0].get_content())
+
+    def test_one_email_covers_several_servers_and_names_them(self):
+        self.client.joined["7"] = "Other"
+        self.poll(BOB)
+        self.client.messages += [
+            new_message(1, user_id="20"),
+            new_message(2, user_id="20", guild="7"),
+        ]
+        mailer = self.poll(BOB)
+        self.assertEqual(mailer.subjects, ["Bob (2)"])
+        plain, _html = bodies(mailer.sent[0])
+        self.assertIn("Other #general", plain)
+        self.assertIn("Ada's Workshop #general", plain)
+
+    def test_edited_monitor_continues_from_its_last_check(self):
+        self.poll()
+        self.client.messages += [new_message(1), new_message(2, user_id="20")]
+        edited = ADA.replace('["10"]', '["10", "20"]')
+        self.assertEqual(
+            self.poll(edited).subjects,
+            ["Fluxer monitor active", "Workshop | New messages from Ada (2)"],
+        )
+
+    def test_renamed_monitor_keeps_its_progress(self):
+        self.poll()
+        self.client.messages.append(new_message(1))
+        self.poll()
+        self.client.messages.append(new_message(2))
+        renamed = ADA.replace("Workshop |", "W |")
+        self.assertEqual(self.poll(renamed).subjects, ["W | New messages from Ada (1)"])
 
     def test_images_beyond_the_memory_budget_are_linked(self):
         self.poll()
         self.client.messages += [
-            make_message(n, attachments=[{"id": str(n), "filename": "a.png", "url": "https://x/a"}])
-            for n in range(102, 105)
+            new_message(n, attachments=[{"id": str(n), "filename": "a.png", "url": "https://x/a"}])
+            for n in range(3)
         ]
         loaded = mock.patch.object(notifier, "load_attachment_image", return_value=bytes(60))
         with loaded, mock.patch.object(notifier, "MAX_DIGEST_IMAGE_BYTES", 100):
@@ -74,17 +130,20 @@ class PollTest(unittest.TestCase):
 
     def test_lost_membership_fails_instead_of_reporting_nothing(self):
         self.client.joined = {"7": "Other"}
-        self.assertEqual(self.poll(fails_with="UNKNOWN_GUILD").subjects, [])
+        self.poll(fails_with="UNKNOWN_GUILD")
 
-    def test_failing_community_does_not_hold_back_the_others(self):
-        both = {"FLUXER_GUILD_IDS": "7:Other,1:Workshop"}
+    def test_failing_server_does_not_hold_back_the_others(self):
+        both = ADA.replace('["1"]', '["7", "1"]')
         self.client.joined["7"] = "Other"
         self.client.failing_guilds["7"] = ApiError(0, "INDEXING")
-        self.poll(fails_with="INDEXING", **both)
-        self.client.messages.append(make_message(102))
-        mailer = self.poll(fails_with="INDEXING", **both)
-        self.assertEqual(mailer.subjects, ["Workshop | New messages from Ada (1)"])
-        self.assertEqual(self.state["watching"], ["1:10", "1:20"])
+        self.poll(both, fails_with="INDEXING")
+        self.client.messages += [new_message(1), new_message(2, guild="7")]
+        self.assertEqual(
+            self.poll(both, fails_with="INDEXING").subjects,
+            ["Workshop | New messages from Ada (1)"],
+        )
+        self.client.failing_guilds.clear()
+        self.assertEqual(self.poll(both).subjects, ["Workshop | New messages from Ada (1)"])
 
     def test_owner_is_told_when_a_rejected_account_is_replaced(self):
         self.poll()
@@ -102,9 +161,15 @@ class FailureReportTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = os.path.join(directory.name, "state.json")
-        self.config = make_config(FLUXER_STATE_FILE=self.path)
+        self.monitors = os.path.join(directory.name, "monitors.toml")
+        self.write_monitors(ADA)
+        self.config = make_config(FLUXER_STATE_FILE=self.path, FLUXER_MONITORS_FILE=self.monitors)
         self.mailer = FakeMailer(self.config)
         self.reporter = cli.FailureReporter(self.config, self.mailer)
+
+    def write_monitors(self, toml):
+        with open(self.monitors, "w", encoding="utf-8") as fh:
+            fh.write(toml)
 
     def fail_with(self, error, at=0):
         with (
@@ -119,7 +184,7 @@ class FailureReportTest(unittest.TestCase):
         self.fail_with(ApiError(401, "SESSION_LOST"), at=600)
         self.assertEqual(
             self.mailer.subjects,
-            ["Fluxer monitor lost access to community", "Fluxer monitor auth failure"],
+            ["Fluxer monitor cannot read a server", "Fluxer monitor auth failure"],
         )
 
     def test_short_outage_is_not_emailed_but_a_long_one_is(self):
@@ -139,6 +204,12 @@ class FailureReportTest(unittest.TestCase):
         self.assertIn("cannot read state file", self.mailer.sent[0].get_content())
         with open(self.path, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "{broken")
+
+    def test_broken_monitors_file_is_reported_without_touching_the_state(self):
+        self.write_monitors(ADA + "typo = 1")
+        self.fail_with(AssertionError("must not connect"))
+        self.assertEqual(self.mailer.subjects, ["Fluxer monitor configuration error"])
+        self.assertIn("unknown setting 'typo'", self.mailer.sent[0].get_content())
 
     def test_failed_polls_retry_sooner_up_to_the_interval(self):
         delays = [cli.retry_delay(failures, 10800) for failures in range(8)]

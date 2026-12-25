@@ -3,5 +3,6 @@
 **/*.pyc
 **/.env
 **/data
+config
 **/*.log
 **/tests

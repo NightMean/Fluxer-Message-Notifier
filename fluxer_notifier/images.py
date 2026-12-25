@@ -65,7 +65,7 @@ class AvatarLoader:
         return self._load(user["id"], path, avatar_hash, size)
 
     def for_member(self, guild_id: str, member: dict, size: int) -> bytes:
-        """The community-specific avatar when set, else the user's own."""
+        """The server-specific avatar when set, else the user's own."""
         if not member.get("avatar"):
             return self.for_user(member["user"], size)
         user_id = member["user"]["id"]

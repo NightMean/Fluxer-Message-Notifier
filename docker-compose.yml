@@ -8,9 +8,7 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Europe/Bratislava}
-      FLUXER_USER_IDS: ${FLUXER_USER_IDS:?Set FLUXER_USER_IDS in the stack environment}
-      FLUXER_GUILD_IDS: ${FLUXER_GUILD_IDS:-}
-      FLUXER_INVITES: ${FLUXER_INVITES:-}
+      FLUXER_MONITORS_FILE: /app/config/monitors.toml
       FLUXER_TOKEN: ${FLUXER_TOKEN:-}
       FLUXER_EMAIL_ADDRESS: ${FLUXER_EMAIL_ADDRESS:?Set FLUXER_EMAIL_ADDRESS in the stack environment}
       FLUXER_EMAIL_PASSWORD: ${FLUXER_EMAIL_PASSWORD:?Set FLUXER_EMAIL_PASSWORD in the stack environment}
@@ -21,6 +19,8 @@ services:
       FLUXER_STATE_FILE: /app/data/state.json
     volumes:
       - data:/app/data
+      # The folder, not the file: editors replace files, which would break a file mount.
+      - ${FLUXER_CONFIG_DIR:-./config}:/app/config:ro
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777

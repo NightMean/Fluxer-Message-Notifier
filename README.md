@@ -1,11 +1,13 @@
 <h1 align="center">Fluxer Message Notifier</h1>
 
-<p align="center">Emails you when selected users post in a Fluxer community, in every channel the notifier's account can read.</p>
+<p align="center">Emails you new messages from Fluxer servers that match your searches.</p>
 
 ## What it does
 
-Every three hours (configurable) the notifier searches the watched communities for messages by
-the configured user IDs and sends one digest email per user and community:
+You define any number of monitors. Each one is a Fluxer message search, for example "messages from
+these users", "messages that mention a release and have an image", or both. Every three hours
+(configurable) the notifier runs all searches and sends one digest email per monitor that has new
+messages:
 
 - Messages are listed newest first with channel, time, author avatar and nickname, and a link
   that opens the message in Fluxer.
@@ -14,17 +16,18 @@ the configured user IDs and sends one digest email per user and community:
   pixels wide. Clicking an image opens the message.
 - Other files, spoilers and explicit images are linked. Fluxer's file links expire after about
   24 hours; message links do not.
-- Every message is emailed once, also when Fluxer's search index publishes it late.
+- A monitor emails every message once, also when Fluxer's search index publishes it late. A
+  message that matches two monitors is in both emails.
 - Large runs are split into numbered emails, small enough that Gmail does not cut them off.
-
-When you add a user or community, messages from before that moment are not emailed. You get one
-"Fluxer monitor active" email that lists what is now being watched.
 
 ## Run with Docker Compose
 
 ```bash
 cp .env.example .env
-# Edit .env: user IDs, a community invite and the mail settings.
+# Edit .env: the mail settings.
+mkdir -p config
+cp monitors.example.toml config/monitors.toml
+# Edit config/monitors.toml: what to monitor.
 docker compose up -d --build
 docker compose logs --tail 100 fluxer-message-notifier
 ```
@@ -34,35 +37,92 @@ successful poll, and unhealthy when no poll has succeeded for the interval plus 
 poll is retried after 5 minutes, then at growing delays up to the interval.
 
 For Portainer, deploy this repository as a Git-backed stack and enter the same variables as the
-stack environment. Portainer shows those values to anyone who can view the stack configuration.
+stack environment. Put `monitors.toml` in a folder on the Docker host and set `FLUXER_CONFIG_DIR` to
+its absolute path. The file must be readable by everyone on the host (`chmod 644`), because the
+container has no special rights. Portainer shows those values to anyone who can view the stack configuration.
 
-## Configuration
+## Monitors
 
-Settings are environment variables. The notifier validates them at startup and lists every problem.
+`monitors.toml` lists the monitors:
+
+```toml
+invites = ["abc123"]    # servers to join
+
+[[monitor]]
+name = "Workshop | New messages from Ada"  # the email subject
+users = ["1234567890123456789"]            # Ada
+servers = ["9876543210987654321"]          # Workshop
+
+[[monitor]]
+name = "Release news with pictures"
+contains = ["release", "new version"]
+has = ["image", "video"]
+email_to = "someone.else@example.com"
+```
+
+- A message must match **every setting** of the monitor.
+- In a list, **one matching value is enough**. The second monitor finds messages that contain
+  "release" or "new version", and that have an image or a video.
+- A setting that you leave out matches everything.
+
+The file is read at every check, so edits need no restart. A mistake in it stops all monitors and
+sends an email that lists every problem.
+
+| Setting | Matches messages |
+| --- | --- |
+| `name` | Required. The email subject; the number of messages is added to it. |
+| `servers` | in these servers. Without it: every server the account has joined. |
+| `email_to` | Recipient of this monitor's emails, instead of `FLUXER_EMAIL_TO`. |
+| `users`, `exclude_users` | from these user IDs. |
+| `author_types`, `exclude_author_types` | from a `user`, `bot` or `webhook`. |
+| `channels`, `exclude_channels` | in these channel IDs. `channels` needs exactly one server. |
+| `contains` | with one of these words or phrases. Whole words, upper or lower case. |
+| `contains_all` | with all of these words or phrases. |
+| `has`, `exclude_has` | with an `image`, `video`, `sound`, `file`, `link`, `embed` or `sticker`, or that are a `forward`. |
+| `has_all` | with all of these. |
+| `mentions`, `exclude_mentions` | that mention these user IDs. |
+| `mention_everyone` | `true`: only messages that mention everyone. `false`: only others. |
+| `pinned` | `true`: only pinned messages. `false`: only others. |
+| `link_hosts`, `exclude_link_hosts` | with links to these exact hosts. `youtube.com` does not include `www.youtube.com` or `youtu.be`. |
+| `file_types`, `exclude_file_types` | with files of these types, such as `pdf`. |
+| `file_names`, `exclude_file_names` | with files of exactly these names. |
+| `embed_types`, `exclude_embed_types` | with an `article`, `image` or `video` link preview. |
+| `embed_providers`, `exclude_embed_providers` | with previews from these sites, such as `YouTube`. Upper and lower case matter. |
+
+Fluxer has no filter for messages that do **not** contain a word.
+
+Some lists need one search per value, and every combination of them counts. A monitor can use up to
+25 searches per server.
+
+To get an ID, turn on developer mode in Fluxer and copy it from the context menu of the user,
+channel or server. Message links contain IDs too:
+`https://fluxer.com/channels/<server>/<channel>/<message>`.
+
+When you change the file:
+
+- **New monitor, or new server in one:** it starts with messages posted from now on.
+- **Changed filters:** they apply to messages posted since the last check.
+- **New name:** the monitor continues where it was, unless you change its filters at the same time.
+
+After a new monitor or changed filters you get one "Fluxer monitor active" email. It shows how many
+messages of the last 7 days match, so you can see whether the filters do what you want.
+
+## Settings
+
+Environment variables, validated at startup:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FLUXER_USER_IDS` | required | Users to watch: `ID` or `ID:Label`, comma separated, up to 100. |
-| `FLUXER_GUILD_IDS` | empty | Communities to watch: `ID` or `ID:Label`, comma separated. |
-| `FLUXER_INVITES` | empty | Invite codes of communities to join and watch, comma separated. |
-| `FLUXER_TOKEN` | empty | Session token of an existing Fluxer account. See [Account](#account). |
 | `FLUXER_EMAIL_ADDRESS` / `FLUXER_EMAIL_PASSWORD` | required | Sender account. For Gmail, use an App Password made for this notifier. |
-| `FLUXER_EMAIL_TO` | required | Recipient, or several separated by commas. |
+| `FLUXER_EMAIL_TO` | required | Default recipient, or several separated by commas. Also gets error emails. |
 | `FLUXER_SMTP_HOST` / `FLUXER_SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. Port 465 uses TLS from the start, any other port STARTTLS. |
-| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between polls. |
+| `FLUXER_TOKEN` | empty | Session token of an existing Fluxer account. See [Account](#account). |
+| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks. |
 | `TZ` | `UTC` (Compose: `Europe/Bratislava`) | Time zone of the times in emails. |
-| `FLUXER_STATE_FILE` | `data/state.json` (Compose: in the volume) | State file. |
+| `FLUXER_CONFIG_DIR` | `./config` | Compose only: folder with `monitors.toml`. |
 | `FLUXER_DATA_VOLUME` | `fluxer-message-notifier-data` | Compose only: name of the state volume. |
-
-Labels appear in the email subject: `Community label | New messages from User label (3)`. Without
-a label, the subject uses the community name and username.
-
-With neither `FLUXER_GUILD_IDS` nor `FLUXER_INVITES`, the notifier watches every community its
-account has joined.
-
-To get an ID, turn on developer mode in Fluxer and copy it from the user's or community's context
-menu. A community ID is also the first number in a message link:
-`https://fluxer.com/channels/<community>/<channel>/<message>`.
+| `FLUXER_MONITORS_FILE` | `monitors.toml` (Compose: in the folder) | Monitors file. |
+| `FLUXER_STATE_FILE` | `data/state.json` (Compose: in the volume) | State file. |
 
 ## Account
 
@@ -72,7 +132,7 @@ The notifier reads messages through a normal Fluxer account:
 - Without it, the first poll registers an instant account, solves Fluxer's ALTCHA proof of work
   and stores the session token in the state file.
 
-Some communities hide channels until an account has a confirmed email or passes their own
+Some servers hide channels until an account has a confirmed email or passes their own
 verification. Do that once for the notifier's account; it only sees what the account can read.
 Channel threads are not searched.
 
@@ -87,13 +147,13 @@ python3 -m fluxer_notifier --env-file .env --dry-run out
 ```
 
 `--dry-run` writes the emails it would send to `out/` as `.eml` files. It sends nothing and leaves
-the state unchanged, so you can check a new configuration.
+the state unchanged. For a new monitor this is the email with its number of matches.
 
 ## State
 
-The state file holds the session token, the watched user and community pairs, and the IDs of
-emailed messages. Keep it private and persistent: without it, the notifier registers a new account
-and starts over. State written by the earlier single-user version is converted when it is loaded.
+The state file holds the session token, and for each monitor its progress and the IDs of emailed
+messages. Keep it private and persistent: without it, the notifier registers a new account and
+starts over.
 
 ## Troubleshooting
 
@@ -102,9 +162,10 @@ and starts over. State written by the earlier single-user version is converted w
 | `no new messages` in the log | Normal. |
 | `INDEXING` in the log | Fluxer is rebuilding its search index. A retry catches up. |
 | `cannot read state file` in the log or email | The state file is damaged. Restore it, or delete it to start over with a new account. |
-| "Fluxer monitor lost access to community" email | The account left the community or can no longer see it. Check its membership and verification. |
+| "Fluxer monitor configuration error" email | `monitors.toml` is missing or has mistakes. The email lists them. |
+| "Fluxer monitor cannot read a server" email | A server or channel in `monitors.toml` is wrong, was deleted, or the account cannot see it. Check the ID, and the account's membership and verification. |
 | "Fluxer monitor auth failure" email | Fluxer rejected the session token and the notifier has no other account. |
-| "Fluxer monitor uses a new account" email | The stored token was rejected and a new account was registered. Verify it in each community, or set `FLUXER_TOKEN`. |
+| "Fluxer monitor uses a new account" email | The stored token was rejected and a new account was registered. Verify it in each server, or set `FLUXER_TOKEN`. |
 
 The same kind of failure is emailed at most once per 24 hours. Network errors, Fluxer server errors
 and index rebuilds are emailed only when they last longer than 3 hours.

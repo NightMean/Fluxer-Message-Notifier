@@ -1,0 +1,19 @@
+# Copy to config/monitors.toml. Edits apply at the next check, without a restart.
+# README.md lists every setting.
+
+# Invite codes of servers the notifier's account should join.
+invites = ["abc123"]
+
+# Each [[monitor]] is one search with its own email. The name is the email subject.
+[[monitor]]
+name = "New messages from Ada"
+users = ["1234567890123456789"]      # Ada
+servers = ["9876543210987654321"]    # Workshop
+
+[[monitor]]
+name = "Release news with pictures"
+contains = ["release", "new version"]    # any of these words or phrases
+has = ["image", "video"]                 # and an image or a video
+exclude_author_types = ["bot"]
+email_to = "someone.else@example.com"    # instead of the default recipient
+# No users: messages from anyone. No servers: every server the account has joined.

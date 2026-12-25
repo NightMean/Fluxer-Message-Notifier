@@ -19,11 +19,12 @@ class SmtpMailer:
     def __init__(self, config: Config):
         self.config = config
 
-    def new_message(self, subject: str, text: str) -> EmailMessage:
+    def new_message(self, subject: str, text: str, to: str = "") -> EmailMessage:
+        """An email from the notifier, to the default recipient unless ``to`` is set."""
         msg = EmailMessage()
         msg["Subject"] = " ".join(subject.split())
         msg["From"] = formataddr((FROM_NAME, self.config.smtp_user))
-        msg["To"] = self.config.email_to
+        msg["To"] = to or self.config.email_to
         msg["Date"] = formatdate(localtime=True)
         msg["Message-ID"] = make_msgid(domain="fluxer-monitor.local")
         msg.set_content(text)
@@ -42,7 +43,9 @@ class SmtpMailer:
             if config.smtp_port != IMPLICIT_TLS_PORT:
                 smtp.starttls(context=context)
             smtp.login(config.smtp_user, config.smtp_password)
-            smtp.send_message(msg)
+            refused = smtp.send_message(msg)
+        if refused:
+            log(f"the mail server refused {len(refused)} recipient(s) of {msg['Subject']!r}")
 
 
 class FileMailer(SmtpMailer):

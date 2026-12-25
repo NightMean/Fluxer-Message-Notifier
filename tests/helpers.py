@@ -1,14 +1,16 @@
+import os
+import tempfile
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fluxer_notifier.config import load_config
-from fluxer_notifier.digest import Digest
+from fluxer_notifier.digest import Digest, Post
 from fluxer_notifier.fluxer import ApiError, snowflake_at
+from fluxer_notifier.images import default_avatar
+from fluxer_notifier.monitors import load_monitors
 
 BASE_ENV = {
-    "FLUXER_USER_IDS": "10:Ada,20",
-    "FLUXER_GUILD_IDS": "1:Workshop",
     "FLUXER_EMAIL_ADDRESS": "sender@example.com",
     "FLUXER_EMAIL_PASSWORD": "test",
     "FLUXER_EMAIL_TO": "owner@example.com",
@@ -23,32 +25,52 @@ def make_config(**overrides):
     return load_config({**BASE_ENV, **overrides})
 
 
+def make_monitors(toml):
+    """Load a monitors file with this content."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "monitors.toml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(toml)
+        return load_monitors(path)
+
+
 def make_digest(**overrides):
     values = {
-        "guild_id": "1",
-        "guild_name": "Ada's Workshop",
-        "guild_label": "Workshop",
-        "author_id": "10",
-        "author_name": "ada (nick)",
-        "author_label": "Ada",
+        "title": "Workshop | New messages from Ada",
+        "server": "Ada's Workshop",
+        "recipient": "",
         "channel_names": {"2": "general", "3": "✨・news"},
         "timezone": ZoneInfo("UTC"),
     }
     return Digest(**{**values, **overrides})
 
 
-FIRST_ID = snowflake_at(time.time() - 3600)
+def make_post(message, reply=None, **overrides):
+    values = {
+        "message": message,
+        "guild_id": "1",
+        "guild_name": "Ada's Workshop",
+        "author_name": "ada (nick)",
+        "avatar": default_avatar("10"),
+        "reply": reply,
+        "reply_avatar": default_avatar("7") if reply else None,
+        "images": {},
+    }
+    return Post(**{**values, **overrides})
 
 
-def make_message(number, content="hello", user_id="10", **extra):
-    """A message posted an hour ago; a higher number means a newer id."""
-    posted = datetime.fromtimestamp(time.time() - 3600, timezone.utc)
+STARTED = time.time()
+FIRST_ID = snowflake_at(STARTED - 3600)
+
+
+def make_message(number, content="hello", user_id="10", age=3600, **extra):
+    """A message posted ``age`` seconds ago; a higher number means a newer id."""
     return {
-        "id": str(FIRST_ID + number),
+        "id": str(snowflake_at(STARTED - age) + number),
         "channel_id": "2",
         "type": 0,
         "content": content,
-        "timestamp": posted.isoformat(),
+        "timestamp": datetime.fromtimestamp(STARTED - age, timezone.utc).isoformat(),
         "author": USERS[user_id],
         "attachments": [],
         "embeds": [],
@@ -72,8 +94,8 @@ class FakeMailer:
         self._real = SmtpMailer(config)
         self.sent = []
 
-    def new_message(self, subject, text):
-        return self._real.new_message(subject, text)
+    def new_message(self, subject, text, to=""):
+        return self._real.new_message(subject, text, to)
 
     def send(self, msg):
         self.sent.append(msg)
@@ -84,7 +106,7 @@ class FakeMailer:
 
 
 class FakeClient:
-    """In-memory Fluxer with one community; ``messages`` is what search returns."""
+    """In-memory Fluxer. ``messages`` are in server 1 unless they have a ``guild``."""
 
     media = ""
 
@@ -108,8 +130,18 @@ class FakeClient:
     def message(self, channel_id, message_id):
         return None
 
-    def search_messages(self, guild_id, user_ids, since):
+    def search(self, guild_id, filters, min_id):
         if guild_id in self.failing_guilds:
             raise self.failing_guilds[guild_id]
-        found = [m for m in self.messages if m["author"]["id"] in user_ids]
-        return sorted(found, key=lambda m: int(m["id"]), reverse=True), {"2": "general"}
+        found = [
+            m
+            for m in self.messages
+            if m.get("guild", "1") == guild_id
+            and int(m["id"]) > min_id
+            and m["author"]["id"] in filters.get("author_id", USERS)
+            and all(phrase in m["content"] for phrase in filters.get("exact_phrases", []))
+        ]
+        return found, {"2": "general"}
+
+    def count(self, guild_id, filters, min_id):
+        return len(self.search(guild_id, filters, min_id)[0])

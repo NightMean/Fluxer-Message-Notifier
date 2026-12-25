@@ -16,7 +16,7 @@ FLUXER_ORIGIN = "https://fluxer.com"
 SNOWFLAKE_EPOCH_MS = 1420070400000
 SEARCH_PAGE_SIZE = 25
 MAX_SEARCH_PAGES = 400  # API limit
-SEARCH_PAGE_DELAY = 0.5  # the rate limit is 20 searches per 10 seconds
+SEARCH_DELAY = 0.5  # the rate limit is 20 searches per 10 seconds
 REQUEST_ATTEMPTS = 4
 MAX_RETRY_WAIT = 60
 MAX_DOWNLOAD_BYTES = 5_000_000
@@ -130,11 +130,11 @@ class FluxerClient:
         return self.request("GET", "/users/@me")
 
     def guilds(self) -> dict[str, str]:
-        """Id and name of every community the account has joined."""
+        """Id and name of every server the account has joined."""
         return {guild["id"]: guild["name"] for guild in self.request("GET", "/users/@me/guilds")}
 
     def invite_guild(self, code: str) -> dict:
-        """The community an invite leads to, without joining it."""
+        """The server an invite leads to, without joining it."""
         return self._guild_of("GET", code)
 
     def accept_invite(self, code: str) -> dict:
@@ -144,7 +144,7 @@ class FluxerClient:
         invite = self.request(method, f"/invites/{urllib.parse.quote(code, safe='')}")
         guild = invite.get("guild")
         if not guild:
-            raise RuntimeError(f"invite {code} does not lead to a community")
+            raise RuntimeError(f"invite {code} does not lead to a server")
         return guild
 
     def member(self, guild_id: str, user_id: str) -> dict | None:
@@ -161,28 +161,16 @@ class FluxerClient:
                 return None
             raise
 
-    def search_messages(
-        self, guild_id: str, user_ids: list[str], since: float
+    def search(
+        self, guild_id: str, filters: dict, min_id: int
     ) -> tuple[list[dict], dict[str, str]]:
-        """Messages by these users since a Unix time, newest first, with channel names."""
+        """Matching messages with a higher id than ``min_id``, and channel names by id."""
         # Keyed by id: a message posted between two page requests shifts the pages,
         # so the next page can repeat a message.
         found: dict[str, dict] = {}
         channel_names: dict[str, str] = {}
-        body = {
-            "scope": "current",
-            "context_guild_id": guild_id,
-            "author_id": user_ids,
-            "min_id": str(snowflake_at(since)),
-            "include_nsfw": True,
-            "sort_by": "timestamp",
-            "sort_order": "desc",
-            "hits_per_page": SEARCH_PAGE_SIZE,
-        }
         for page in range(1, MAX_SEARCH_PAGES + 1):
-            result = self.request("POST", "/search/messages", {**body, "page": page})
-            if result.get("indexing"):
-                raise ApiError(0, "INDEXING", "Fluxer is rebuilding the search index")
+            result = self._search_page(guild_id, filters, min_id, page, SEARCH_PAGE_SIZE)
             for channel in result.get("channels") or []:
                 if channel.get("id") and channel.get("name"):
                     channel_names[channel["id"]] = channel["name"]
@@ -190,9 +178,30 @@ class FluxerClient:
             found.update((message["id"], message) for message in messages)
             if len(messages) < SEARCH_PAGE_SIZE:
                 break
-            time.sleep(SEARCH_PAGE_DELAY)
         else:
             log(f"search in {guild_id} reached the page limit; older messages were not checked")
-        posts = [m for m in found.values() if m.get("type", 0) in USER_MESSAGE_TYPES]
-        posts.sort(key=lambda m: int(m["id"]), reverse=True)
-        return posts, channel_names
+        return [m for m in found.values() if m.get("type", 0) in USER_MESSAGE_TYPES], channel_names
+
+    def count(self, guild_id: str, filters: dict, min_id: int) -> int:
+        """How many messages with a higher id than ``min_id`` match."""
+        return self._search_page(guild_id, filters, min_id, 1, 1).get("total") or 0
+
+    def _search_page(
+        self, guild_id: str, filters: dict, min_id: int, page: int, page_size: int
+    ) -> dict:
+        body = {
+            **filters,
+            "scope": "current",
+            "context_guild_id": guild_id,
+            "min_id": str(min_id),
+            "include_nsfw": True,
+            "sort_by": "timestamp",
+            "sort_order": "desc",
+            "hits_per_page": page_size,
+            "page": page,
+        }
+        result = self.request("POST", "/search/messages", body)
+        time.sleep(SEARCH_DELAY)
+        if result.get("indexing"):
+            raise ApiError(0, "INDEXING", "Fluxer is rebuilding the search index")
+        return result

@@ -5,7 +5,7 @@ from fluxer_notifier.digest import MAX_CARDS_BYTES, compose_digest, render_card,
 from fluxer_notifier.images import default_avatar, load_attachment_image
 from fluxer_notifier.mailer import SmtpMailer
 from fluxer_notifier.text import human_size, render_html, replace_emojis
-from tests.helpers import FIRST_ID, bodies, make_config, make_digest, make_message
+from tests.helpers import FIRST_ID, bodies, make_config, make_digest, make_message, make_post
 
 REPLY = {"id": "9", "content": "quoted\nsecond line", "author": {"id": "7", "username": "bine"}}
 
@@ -23,11 +23,8 @@ IMAGE = {
 
 def compose(*items, part=1, parts=1):
     digest = make_digest()
-    cards = [render_card(digest, message, reply) for message, reply in items]
-    return compose_digest(
-        SmtpMailer(make_config()), digest, cards, default_avatar("10"),
-        {"7": default_avatar("7")}, part, parts,
-    )
+    cards = [render_card(digest, make_post(message, reply)) for message, reply in items]
+    return compose_digest(SmtpMailer(make_config()), digest, cards, part, parts)
 
 
 class DigestTest(unittest.TestCase):
@@ -46,7 +43,7 @@ class DigestTest(unittest.TestCase):
         _plain, html = bodies(email)
         embedded = [part["Content-ID"] for part in email.walk() if part["Content-ID"]]
         self.assertEqual(
-            embedded, ["<avatar@fluxer-monitor>", "<reply-avatar-7@fluxer-monitor>"]
+            embedded, ["<avatar-1-10@fluxer-monitor>", "<reply-avatar-7@fluxer-monitor>"]
         )
         for cid in embedded:
             self.assertIn(f"cid:{cid[1:-1]}", html)
@@ -72,27 +69,27 @@ class DigestTest(unittest.TestCase):
 
     def test_image_only_message_shows_the_embedded_image_and_no_placeholder(self):
         message = make_message(10, content="", attachments=[IMAGE])
-        card = render_card(make_digest(), message, None, {"77": default_avatar("1")})
+        card = render_card(make_digest(), make_post(message, images={"77": default_avatar("1")}))
         self.assertIn("cid:image-77@fluxer-monitor", card.html)
         self.assertNotIn("https://cdn.example", card.html)
-        linked = render_card(make_digest(), message, None)
+        linked = render_card(make_digest(), make_post(message))
         self.assertIn(IMAGE["url"], linked.html)
         for body in (card.html, card.text, linked.html, linked.text):
             self.assertNotIn("(no text)", body)
-        empty = render_card(make_digest(), make_message(10, content=""), None)
+        empty = render_card(make_digest(), make_post(make_message(10, content="")))
         self.assertIn("(no text)", empty.html)
 
     def test_digest_is_split_before_images_exceed_the_mail_size_limit(self):
         image = b"\x89PNG\r\n\x1a\n" + bytes(6_000_000)
         cards = [
-            render_card(make_digest(), make_message(i, attachments=[IMAGE]), None, {"77": image})
-            for i in range(3)
+            render_card(make_digest(), make_post(message, images={"77": image}))
+            for message in (make_message(i, attachments=[IMAGE]) for i in range(3))
         ]
         self.assertEqual([len(group) for group in split_cards(cards)], [2, 1])
 
     def test_large_digest_is_split_below_the_gmail_clipping_size(self):
         digest = make_digest()
-        cards = [render_card(digest, make_message(i, "ü" * 2000), None) for i in range(60)]
+        cards = [render_card(digest, make_post(make_message(i, "ü" * 2000))) for i in range(60)]
         groups = split_cards(cards)
         self.assertEqual([card for group in groups for card in group], cards)
         for group in groups:

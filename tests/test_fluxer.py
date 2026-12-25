@@ -79,7 +79,7 @@ class SearchTest(unittest.TestCase):
             return pages[body["page"] - 1]
 
         with mock.patch.object(client, "request", fake_request), mock.patch("time.sleep"):
-            return client.search_messages("1", ["10", "20"], since=1.8e9), requested
+            return client.search("1", {"author_id": ["10", "20"]}, 5), requested
 
     def test_collects_messages_and_channel_names_from_every_page(self):
         pages = [
@@ -96,6 +96,7 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(names, {"2": "general", "3": "news"})
         self.assertEqual(requested[0]["author_id"], ["10", "20"])
         self.assertEqual(requested[0]["context_guild_id"], "1")
+        self.assertEqual(requested[0]["min_id"], "5")
 
     def test_message_repeated_by_shifted_pages_is_returned_once(self):
         first = [make_message(i) for i in range(50, 25, -1)]

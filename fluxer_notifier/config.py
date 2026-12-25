@@ -7,8 +7,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
-MAX_USERS = 100  # the search API accepts at most 100 author ids
-
 
 class ConfigError(Exception):
     pass
@@ -16,9 +14,7 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Config:
-    users: dict[str, str]  # user id -> label, "" to use the Fluxer username
-    guilds: dict[str, str]  # community id -> label, "" to use the community name
-    invites: tuple[str, ...]
+    monitors_file: str
     token: str
     smtp_host: str
     smtp_port: int
@@ -43,18 +39,6 @@ def read_env_file(path: str) -> dict[str, str]:
     return values
 
 
-def parse_labeled_ids(value: str) -> dict[str, str]:
-    """Parse ``id[:Label],id[:Label]`` into an id to label mapping."""
-    result = {}
-    for entry in filter(None, (part.strip() for part in value.split(","))):
-        item_id, _, label = entry.partition(":")
-        item_id = item_id.strip()
-        if not (item_id.isascii() and item_id.isdigit()):
-            raise ValueError(f"expected a numeric ID or ID:Label, received {entry!r}")
-        result[item_id] = " ".join(label.split())
-    return result
-
-
 def load_config(env: Mapping[str, str]) -> Config:
     """Build the configuration, reporting every problem in one error."""
     problems: list[str] = []
@@ -72,17 +56,6 @@ def load_config(env: Mapping[str, str]) -> Config:
         problems.append(f"{name}: expected a positive whole number, received {value!r}")
         return default
 
-    def labeled_ids(name: str, *, required: bool = False) -> dict[str, str]:
-        try:
-            return parse_labeled_ids(text(name, required=required))
-        except ValueError as exc:
-            problems.append(f"{name}: {exc}")
-            return {}
-
-    users = labeled_ids("FLUXER_USER_IDS", required=True)
-    if len(users) > MAX_USERS:
-        problems.append(f"FLUXER_USER_IDS: at most {MAX_USERS} users, received {len(users)}")
-
     tz_name = text("TZ", "UTC")
     try:
         timezone = ZoneInfo(tz_name)
@@ -92,9 +65,7 @@ def load_config(env: Mapping[str, str]) -> Config:
 
     state_file = text("FLUXER_STATE_FILE", os.path.join("data", "state.json"))
     config = Config(
-        users=users,
-        guilds=labeled_ids("FLUXER_GUILD_IDS"),
-        invites=tuple(filter(None, (code.strip() for code in text("FLUXER_INVITES").split(",")))),
+        monitors_file=text("FLUXER_MONITORS_FILE", "monitors.toml"),
         token=text("FLUXER_TOKEN"),
         smtp_host=text("FLUXER_SMTP_HOST", "smtp.gmail.com"),
         smtp_port=positive_int("FLUXER_SMTP_PORT", 587),
