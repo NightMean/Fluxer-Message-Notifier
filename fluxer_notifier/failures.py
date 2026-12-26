@@ -89,7 +89,8 @@ def _section(kind: str, failures: list[Failure], lasting: str) -> Section:
                 f"No monitor runs until this is fixed. {SAFE_FOR}",
                 [(problem, "") for problem in error.problems or [str(error)]],
                 "Correct monitors.toml. It is read again at the next try, or at once when you "
-                "restart the container.",
+                "restart the container. If your monitors are in docker-compose.yml, run "
+                "docker compose up -d --force-recreate after the change.",
             )
         case "state":
             return Section(
