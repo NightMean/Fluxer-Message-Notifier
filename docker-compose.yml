@@ -1,3 +1,5 @@
+# For a Git-backed Portainer stack or a clone of this repository, with the settings in .env and
+# config/monitors.toml. docker-compose.example.yml is the simple way: one file with everything.
 services:
   fluxer-message-notifier:
     build:

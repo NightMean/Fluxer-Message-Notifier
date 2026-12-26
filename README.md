@@ -3,12 +3,15 @@
   <h1>Fluxer Message Notifier</h1>
   <p>Monitors Fluxer servers for new messages that match your searches and sends them by email or to Discord.</p>
   <p>
+    <a href="https://github.com/NightMean/Fluxer-Message-Notifier/releases/latest"><img src="https://img.shields.io/github/v/release/NightMean/Fluxer-Message-Notifier?color=5b57e0" alt="Latest release"></a>
+    <a href="https://github.com/NightMean/Fluxer-Message-Notifier/releases"><img src="https://img.shields.io/github/downloads/NightMean/Fluxer-Message-Notifier/total?color=5b57e0" alt="Downloads"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-5b57e0" alt="License: AGPL-3.0"></a>
     <img src="https://img.shields.io/badge/python-3.11%2B-5b57e0" alt="Python 3.11 or newer">
   </p>
   <p>
     <a href="#features">Features</a> ·
     <a href="#screenshots">Screenshots</a> ·
+    <a href="#requirements">Requirements</a> ·
     <a href="#quick-start">Quick start</a> ·
     <a href="#monitors">Monitors</a> ·
     <a href="#discord">Discord</a> ·
@@ -30,94 +33,125 @@
 
 ## Screenshots
 
-Emails from two monitors: one follows a person, the other a word in all servers.
-
 <p align="center">
   <img src="docs/email-person.png" alt="Email with two messages from one person: a text with a link, and a reply with an image" width="49%">
   <img src="docs/email-word.png" alt="Email with messages from two servers that contain the word release: one with an image, one from a bot" width="49%">
 </p>
 
+## Requirements
+
+- **Docker** with Compose 2.23.1 or newer, or Python 3.11 or newer.
+- **An email account** that can send mail through SMTP. Gmail needs an
+  [App Password](https://myaccount.google.com/apppasswords) instead of your normal password.
+- **An invite** to each Fluxer server that you want to monitor.
+
+> [!NOTE]
+> You do not need a Fluxer account. The notifier creates its own and joins the servers with your invites. By
+> running it, you accept [Fluxer's terms](https://fluxer.com/terms) for that account.
+
+Members of the server see this account as `notifier` with four digits, such as `notifier4821`. To choose
+another name, set `account_name` before the first start.
+
+> [!IMPORTANT]
+> The notifier only reads messages. It never writes, reacts, or accepts the rules of a server. If a server
+> hides its channels until you accept its rules or verify yourself, do that by hand with your own account,
+> and let the notifier use that account.
+
+<details>
+<summary>Use your own Fluxer account</summary>
+
+1. Open [fluxer.com](https://fluxer.com) in a private browser window and sign in. A second account, only for
+   the notifier, is the safest choice.
+2. Join the server and complete its steps until you can read the channels.
+3. Press <kbd>F12</kbd>, open the **Network** tab, and click any channel in Fluxer.
+4. Select a request to `/api/v1/`. Under **Request Headers**, copy the value of `Authorization`.
+5. Set it as `FLUXER_TOKEN`, next to the email settings.
+6. Close the window without signing out. Signing out makes the token invalid.
+
+**Keep the token secret.** It gives full access to the account.
+
+</details>
+
 ## Quick start
 
-You need Docker and an email account that can send mail through SMTP. For Gmail, create an App Password.
+1. Download the file that ends in `docker-compose.yml` from the
+   [latest release](https://github.com/NightMean/Fluxer-Message-Notifier/releases/latest)
+   and save it as `docker-compose.yml`.
+2. Open it and enter your email settings, your invites and [what to monitor](#monitors).
+3. Start it in the same folder:
 
-```bash
-cp .env.example .env                                  # then enter the mail settings
-mkdir -p config
-cp monitors.example.toml config/monitors.toml         # then describe what to monitor
-docker compose up -d --build
-docker compose logs --tail 100 fluxer-message-notifier
-```
+   ```bash
+   docker compose up -d
+   ```
 
-The notifier creates its own Fluxer account and joins the servers in `invites`. Some servers hide
-channels until an account is verified. Do that once for this account, or set `FLUXER_TOKEN` to use an
-account that can already read them. The login is stored in the data volume, so keep that volume.
+An email tells you that the notifier is running. From then on, you get the new messages.
 
-<details>
-<summary>Environment variables</summary>
+To update to the newest version, run `docker compose up -d --build`.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `FLUXER_EMAIL_ADDRESS` / `FLUXER_EMAIL_PASSWORD` | required | Sender account. For Gmail, use an App Password made for this notifier. |
-| `FLUXER_EMAIL_TO` | required | Default recipient, or several separated by commas. Also gets error emails. |
-| `FLUXER_SMTP_HOST` / `FLUXER_SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. Port 465 uses TLS from the start, any other port STARTTLS. |
-| `FLUXER_TOKEN` | empty | Session token of an existing Fluxer account. Empty: the notifier creates its own account. |
-| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks when `monitors.toml` has no `interval`, at most `518400` (6 days). Edits of that file are noticed at the latest after this time. |
-| `TZ` | `UTC` (Compose: `Europe/Bratislava`) | Time zone of the times in emails. |
-| `FLUXER_CONFIG_DIR` | `./config` | Compose only: folder with `monitors.toml`. |
-| `FLUXER_DATA_VOLUME` | `fluxer-message-notifier-data` | Compose only: name of the state volume. |
-| `FLUXER_MONITORS_FILE` | `monitors.toml` (Compose: in the folder) | Monitors file. |
-| `FLUXER_STATE_FILE` | `data/state.json` (Compose: in the volume) | State file. |
-
-</details>
-
-<details>
-<summary>Deploy with Portainer</summary>
-
-Deploy this repository as a Git-backed stack and enter the variables above as the stack environment. Put
-`monitors.toml` in a folder on the Docker host and set `FLUXER_CONFIG_DIR` to its absolute path. Everyone
-on the host must be able to read the file (`chmod 644`), because the container has no special rights.
-
-</details>
+> [!NOTE]
+> After you change the file, run `docker compose up -d --force-recreate`. Without `--force-recreate`, Docker
+> ignores changed monitors.
 
 <details>
 <summary>Run without Docker</summary>
 
-Requires Python 3.11 or newer. On Windows, also install `tzdata` for time zones.
+On Windows, also install `tzdata` for time zones.
 
 ```bash
-python3 -m fluxer_notifier --env-file .env --loop         # keep running
-python3 -m fluxer_notifier --env-file .env                # check all monitors once
-python3 -m fluxer_notifier --env-file .env --dry-run out  # write emails and posts to out/, send nothing
+git clone https://github.com/NightMean/Fluxer-Message-Notifier.git
+cd Fluxer-Message-Notifier
+cp .env.example .env                              # then enter the email settings
+mkdir -p config
+cp monitors.example.toml config/monitors.toml     # then describe what to monitor
+python3 -m fluxer_notifier --env-file .env --loop
 ```
+
+Leave out `--loop` to check once. Use `--dry-run out` instead to write the emails to the folder `out` and
+send nothing.
+
+</details>
+
+<details>
+<summary>All environment variables</summary>
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FLUXER_EMAIL_ADDRESS`, `FLUXER_EMAIL_PASSWORD` | required | The account that sends the emails. |
+| `FLUXER_EMAIL_TO` | required | Who gets the emails. Separate several addresses with commas. |
+| `FLUXER_SMTP_HOST`, `FLUXER_SMTP_PORT` | `smtp.gmail.com`, `587` | The mail server. Port 465 uses TLS from the start, any other port STARTTLS. |
+| `FLUXER_TOKEN` | empty | Login of your own Fluxer account. Empty: the notifier creates an account. |
+| `TZ` | `UTC` | Time zone of the times in emails. |
 
 </details>
 
 ## Monitors
 
-`monitors.toml` lists what to monitor. Edits apply at the next check, or at once after a restart.
+Each `[[monitor]]` is one search with its own emails. It needs a name and at least one filter.
+
+### Monitor configuration
 
 ```toml
-invites = ["abc123"]     # servers to join
-interval = "3 hours"     # time between checks
-
+# Simple: every message from one person in one server
 [[monitor]]
-name = "Workshop | New messages from Ada"  # the email subject
-users = ["1234567890123456789"]            # Ada
-servers = ["9876543210987654321"]          # Workshop
+name = "New messages from Ada"
+servers = ["9876543210987654321"]
+users = ["1234567890123456789"]
 
+# Advanced: pictures and videos about a release, from two channels
 [[monitor]]
 name = "Release news with pictures"
-contains = ["release", "new version"]
-has = ["image", "video"]
-interval = "15 minutes"
+servers = ["9876543210987654321"]
+channels = ["1111111111111111111", "2222222222222222222"]    # only in these two channels
+contains = ["release", "new version"]                        # one of these words or phrases
+has = ["image", "video"]                                     # and an image or a video
+exclude_contains = ["rumor", "leak"]                         # but none of these words
+exclude_users = ["3333333333333333333"]                      # not from this user
+exclude_author_types = ["bot", "webhook"]                    # and not from bots
+interval = "15 minutes"                                      # check more often than the others
+email_to = ["me@example.com", "friend@example.com"]          # instead of FLUXER_EMAIL_TO
 ```
 
-A message must match every filter of a monitor. In a list, one matching value is enough. The second
-monitor finds messages that contain "release" or "new version" and have an image or a video.
-
-To get an ID, turn on developer mode in Fluxer and copy it from the context menu of a user, channel or
-server.
+A message must match every filter. In a list, one matching value is enough.
 
 <details>
 <summary>All filters</summary>
@@ -152,12 +186,16 @@ searches per server.
 
 For the whole file, above the first `[[monitor]]`:
 
-| Setting | Meaning |
-| --- | --- |
-| `invites` | Invite codes of servers to join. |
-| `interval` | Time between checks, from `"5 minutes"` to `"6 days"`. |
-| `discord_name` | Sender of the Discord posts. Default: `"Fluxer Monitor"`. |
-| `failure_emails` | `false`: no emails about failures. They are still in the container log. |
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `invites` | none | Invite codes of servers to join. |
+| `account_name` | `notifier` and four digits | Name of the Fluxer account that the notifier creates, at most 32 characters. An account that exists already keeps its name. |
+| `interval` | `"3 hours"` | Time between checks, from `"5 minutes"` to `"6 days"`. |
+| `discord_name` | `"Fluxer Monitor"` | Sender of the Discord posts. |
+| `start_messages` | `true` | Say by email and in Discord that a new or changed monitor is running. |
+| `failure_emails` | `true` | Email `FLUXER_EMAIL_TO` when something fails. |
+| `outage_email_after` | `"3 hours"` | How long an outage must last before it is emailed. |
+| `failure_email_every` | `"1 day"` | How often the same failure is emailed again. |
 
 For one monitor:
 
@@ -172,41 +210,63 @@ For one monitor:
 
 </details>
 
-<details>
-<summary>What happens when you change a monitor</summary>
+### Find the IDs
 
-- **New monitor or server:** it starts with messages posted from now on.
-- **Changed filters:** they apply to messages posted since the last check.
-- **New name:** the monitor continues where it was, unless you change its filters at the same time.
+1. In Fluxer, open **User settings**, then **Advanced**, and turn on **Developer mode**.
+2. Right-click a user, a channel or a server and choose **Copy user ID**, **Copy channel ID** or
+   **Copy community ID**. Fluxer calls a server a community.
 
-After a new monitor or changed filters, one email shows how many messages of the last 7 days match. So
-you can see whether the filters do what you want.
+### Change a monitor later
 
-</details>
+You can edit, add and remove monitors at any time. You do not get old messages again.
+
+- **Add a monitor or a server:** you get the messages posted from then on.
+- **Change the filters:** the new filters apply to messages posted since the last check.
+- **Rename a monitor:** it continues where it was. Change its filters in a separate step, or it counts as a
+  new monitor.
+
+After you add something or change filters, the start message shows how many messages of the last 7 days
+match. Use it to check your filters.
 
 ## Discord
 
-In the settings of a Discord channel, open **Integrations**, **Webhooks**, **New Webhook** and copy its URL.
-Add it to a monitor:
+A monitor can post its messages to Discord channels, in addition to emails or instead of them. You need the
+**Manage Webhooks** permission in the Discord server.
 
-```toml
-discord_webhooks = ["https://discord.com/api/webhooks/123/abc"]
-discord_name = "Release news"    # optional
-email = false                    # optional: no emails from this monitor
-```
+1. In Discord, open the settings of the channel, then **Integrations** and **Webhooks**.
+2. Click **New Webhook**, then **Copy Webhook URL**.
+3. Add the URL to a monitor:
 
-A short first post shows that the webhook works. Only messages from then on are posted.
+   ```toml
+   [[monitor]]
+   name = "Release news"
+   contains = ["release"]
+   discord_webhooks = ["https://discord.com/api/webhooks/123/abc"]
+   discord_name = "Release news"    # optional: the sender's name
+   email = false                    # optional: only Discord, no emails
+   ```
 
-- A monitor can post to several webhooks, and several monitors can share one.
-- For a thread, add `?thread_id=` and the thread's ID to the URL.
-- To use another icon, change it in the webhook's settings in Discord.
-- Keep the URL secret. Whoever has it can post in the channel.
+4. Run `docker compose up -d --force-recreate`.
+
+- **Several channels:** list several URLs. Several monitors can also share one.
+- **Thread:** add `?thread_id=` and the thread's ID to the URL.
+- **Icon:** change it in the webhook's settings in Discord.
+
+> [!WARNING]
+> Keep the webhook URL secret. Whoever has it can post in the channel.
 
 ## Troubleshooting
 
-When something fails, you get an email that says what is affected and what to do, at most once a day for
-the same failure. Outages are emailed only when they last longer than 3 hours. To turn these emails off,
-set `failure_emails = false`.
+When something fails, you get an email that says what is affected and what to do. Set when and how often
+above the first `[[monitor]]`:
+
+```toml
+failure_emails = true             # false: failures are only in the log
+outage_email_after = "3 hours"    # shorter outages are only in the log
+failure_email_every = "1 day"     # how often the same failure is emailed again
+```
+
+To read the log, run `docker compose logs --tail 100`.
 
 | In the log | Meaning |
 | --- | --- |

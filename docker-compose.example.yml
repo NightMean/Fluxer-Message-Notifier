@@ -1,0 +1,44 @@
+# Save this file as docker-compose.yml, change the email settings and the monitors, and run:
+#   docker compose up -d
+# After each change, run:
+#   docker compose up -d --force-recreate
+services:
+  fluxer-message-notifier:
+    build: https://github.com/NightMean/Fluxer-Message-Notifier.git
+    container_name: fluxer-message-notifier
+    restart: unless-stopped
+    environment:
+      # The account that sends the emails. Gmail needs an App Password. Write $ in a password as $$.
+      FLUXER_EMAIL_ADDRESS: sender@gmail.com
+      FLUXER_EMAIL_PASSWORD: your-app-password
+      # Who gets the emails.
+      FLUXER_EMAIL_TO: you@example.com
+      # Time zone of the times in emails.
+      TZ: Europe/London
+      # Only for another mail server than Gmail.
+      # FLUXER_SMTP_HOST: smtp.example.com
+      # FLUXER_SMTP_PORT: 587
+      # Only to use your own Fluxer account. Keep it secret.
+      # FLUXER_TOKEN: your-token
+    configs:
+      - source: monitors
+        target: /app/config/monitors.toml
+    volumes:
+      # The Fluxer login and the list of sent messages. Do not delete it.
+      - data:/app/data
+
+configs:
+  monitors:
+    # README.md lists every setting.
+    content: |
+      invites = ["abc123"]    # the last part of https://fluxer.gg/abc123
+      interval = "3 hours"    # time between checks
+      # account_name = "Workshop notifier"    # name of the notifier's account in Fluxer
+
+      [[monitor]]
+      name = "New messages from Ada"       # the email subject
+      servers = ["9876543210987654321"]    # Workshop
+      users = ["1234567890123456789"]      # Ada
+
+volumes:
+  data:
