@@ -6,6 +6,7 @@ import errno
 import smtplib
 import socket
 import urllib.error
+from dataclasses import dataclass
 
 UNREACHABLE = (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN)
 
@@ -21,6 +22,29 @@ class ApiError(Exception):
     def transient(self) -> bool:
         """Whether the same request may succeed later. Status 0 means no HTTP answer."""
         return self.status in (0, 429) or self.status >= 500
+
+
+class MessagesRefused(Exception):
+    """The mail server does not accept these messages, whatever is sent with them."""
+
+    def __init__(self, urls: list[str], reason: str):
+        super().__init__(reason)
+        self.urls = urls
+
+
+@dataclass(frozen=True)
+class Failure:
+    error: Exception
+    where: str = ""  # the monitor and server, or the invite; empty: the whole poll
+    invite: bool = False
+
+
+class PollFailed(Exception):
+    """Parts of a poll failed. The others were completed."""
+
+    def __init__(self, failures: list[Failure]):
+        super().__init__("; ".join(f"{failure.where}: {failure.error}" for failure in failures))
+        self.failures = failures
 
 
 def is_transient(exc: BaseException) -> bool:

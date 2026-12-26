@@ -7,13 +7,14 @@ import os
 import signal
 import sys
 import time
-import traceback
 from dataclasses import replace
 from typing import NamedTuple
 
 from . import __version__
 from .config import Config, ConfigError, load_config, read_env_file
-from .errors import ApiError, is_transient
+from .errors import ApiError, Failure, PollFailed, is_transient
+from .failures import explain, keys_of, log_failure
+from .layout import compose_notice
 from .log import log
 from .mailer import FileMailer, SmtpMailer
 from .monitors import load_monitors
@@ -27,7 +28,7 @@ HEALTH_GRACE_SECONDS = 3600  # allowed on top of the poll interval
 
 
 class FailureReporter:
-    """Emails the owner about failed polls, at most once a day per kind of failure."""
+    """Emails the owner about failed polls, at most once a day about the same one."""
 
     def __init__(self, config: Config, mailer: SmtpMailer):
         self.config = config
@@ -35,6 +36,7 @@ class FailureReporter:
         self.record: dict = {}  # also kept in memory, for when the state file is unusable
 
     def report(self, exc: Exception) -> None:
+        failures = exc.failures if isinstance(exc, PollFailed) else [Failure(exc)]
         now = time.time()
         try:
             state = load_state(self.config.state_file)
@@ -42,19 +44,30 @@ class FailureReporter:
             state = None
         record = {**self.record, **((state or {}).get("failures") or {})}
         self.record = record
-        waiting = is_transient(exc)
-        if waiting:
-            record.setdefault("since", now)
+        since = None
+        if any(is_transient(failure.error) for failure in failures):
+            since = record.setdefault("since", now)
         else:
-            record.pop("since", None)  # the owner is told about this now
-        if not waiting or now - record["since"] >= TRANSIENT_ALERT_AFTER:
-            kind, subject, text = describe_failure(exc)
-            if now - record.get(kind, 0) > ERROR_NOTIFY_INTERVAL:
-                try:
-                    self.mailer.send(self.mailer.new_message(subject, text))
-                    record[kind] = now
-                except Exception as mail_exc:  # noqa: BLE001 - keep the poll's own outcome
-                    log(f"failed to send error email: {mail_exc}")
+            record.pop("since", None)
+        if since is None or now - since < TRANSIENT_ALERT_AFTER:
+            failures = [failure for failure in failures if not is_transient(failure.error)]
+
+        keys = [key for failure in failures for key in keys_of(failure)]
+        if any(now - record.get(key, 0) > ERROR_NOTIFY_INTERVAL for key in keys):
+            sections = explain(failures, now - since if since else 0)
+            subject = sections[0].title
+            if len(sections) > 1:
+                subject += f" (and {len(sections) - 1} more)"
+            try:
+                self.mailer.send(
+                    compose_notice(self.mailer, subject, sections, self.config.timezone)
+                )
+                for key in [k for k, sent in record.items() if now - sent > ERROR_NOTIFY_INTERVAL]:
+                    if key != "since":
+                        del record[key]
+                record.update(dict.fromkeys(keys, now))
+            except Exception as mail_exc:  # noqa: BLE001 - keep the poll's own outcome
+                log(f"failed to send error email: {mail_exc}")
         if state is not None:
             try:
                 save_state(self.config.state_file, {**state, "failures": record})
@@ -88,39 +101,11 @@ def poll_once(
         reporter.clear(state)
         return Outcome(True, notifier.next_check())
     except Exception as exc:  # noqa: BLE001 - report and fail the run
-        log(f"poll failed: {type(exc).__name__}: {exc}")
+        if not isinstance(exc, PollFailed):  # its failures were logged when they happened
+            log_failure(Failure(exc))
         reporter.report(exc)
         synced = notifier is not None and notifier.synced
         return Outcome(False, notifier.next_check() if synced else None)
-
-
-def describe_failure(exc: Exception) -> tuple[str, str, str]:
-    """Kind (for rate limiting), subject and text of the error email."""
-    if isinstance(exc, ConfigError):
-        return (
-            "config",
-            "Fluxer monitor configuration error",
-            f"No monitor runs until this is fixed. The next poll reads the file again.\n\n{exc}",
-        )
-    notes = "\n".join(getattr(exc, "__notes__", []))
-    if isinstance(exc, ApiError):
-        detail = f"{notes}\nError: {exc}\n{exc.body}"
-        if exc.status == 401:
-            return (
-                "auth",
-                "Fluxer monitor auth failure",
-                f"The notifier cannot sign in to Fluxer. The next poll tries again.\n\n{detail}",
-            )
-        if exc.code in ("UNKNOWN_GUILD", "UNKNOWN_CHANNEL"):
-            return (
-                "access",
-                "Fluxer monitor cannot read a server",
-                "The notifier cannot read a watched server or channel. Check the monitors file, and "
-                f"in Fluxer that the notifier's account is a verified member there.\n\n{detail}",
-            )
-    body = f"\n{exc.body}" if isinstance(exc, ApiError) else ""
-    trace = "".join(traceback.format_exception(exc))[-4000:]
-    return "error", "Fluxer monitor error", f"The notifier failed during a poll.\n\n{trace}{body}"
 
 
 def dry_run(config: Config, directory: str) -> int:
@@ -219,7 +204,7 @@ def main() -> int:
     if args.dry_run:
         try:
             return dry_run(config, args.dry_run)
-        except (ConfigError, StateError, ApiError) as exc:
+        except (ConfigError, StateError, ApiError, PollFailed) as exc:
             print(exc, *getattr(exc, "__notes__", []), sep="\n", file=sys.stderr)
             return 1
     mailer = SmtpMailer(config)

@@ -18,9 +18,11 @@ from .digest import (
     split_cards,
     written_text,
 )
-from .errors import ApiError, is_transient
+from .errors import ApiError, Failure, MessagesRefused, PollFailed, is_transient
+from .failures import log_failure
 from .fluxer import FORWARD, MAX_DOWNLOAD_BYTES, FluxerClient, snowflake_at
 from .images import AvatarLoader, load_attachment_image
+from .layout import Section, compose_notice
 from .log import log
 from .mailer import SmtpMailer
 from .monitors import Monitor, MonitorFile
@@ -64,7 +66,7 @@ class Notifier:
         self.avatars = AvatarLoader(self.client)
         self.members: dict[tuple[str, str], dict | None] = {}
         self.guild_names: dict[str, str] = {}  # every joined server
-        self.errors: list[Exception] = []
+        self.failures: list[Failure] = []
         self.synced = False  # whether the state matches the monitors file
 
     def poll(self, *, only_due: bool = False) -> None:
@@ -88,34 +90,33 @@ class Notifier:
             try:
                 total += self.run(monitor)
             except Exception as exc:  # noqa: BLE001 - raised below, after the other monitors
-                self.failed(exc, f"monitor {monitor.name!r}")
+                self.failed(exc, monitor.name)
         result = f"emailed {total} message(s)" if total else "no new messages"
         log(f"checked {len(monitors)} of {len(self.watched.monitors)} monitor(s): {result}")
-        if self.errors:
-            # Report what needs the owner's attention before what may pass by itself.
-            first, *others = sorted(self.errors, key=is_transient)
-            for error in others:
-                first.add_note("\n".join(["Also failed:", *error.__notes__, f"Error: {error}"]))
-            raise first
+        if self.failures:
+            raise PollFailed(self.failures)
 
-    def failed(self, exc: Exception, where: str) -> None:
-        log(f"{where} failed: {type(exc).__name__}: {exc}")
-        exc.add_note(f"In {where}.")
-        self.errors.append(exc)
+    def failed(self, exc: Exception, where: str, *, invite: bool = False) -> None:
+        self.failures.append(Failure(exc, where, invite))
+        log_failure(self.failures[-1])
+
+    def send_notice(self, subject: str, section: Section) -> None:
+        self.mailer.send(compose_notice(self.mailer, subject, [section], self.config.timezone))
 
     def announce_replacement_account(self) -> None:
         username = self.state.get("replacement_account")
         if not username:
             return
-        self.mailer.send(
-            self.mailer.new_message(
-                "Fluxer monitor uses a new account",
-                "Fluxer rejected the stored session token, so the notifier registered the new "
-                f"account {username}.\n\n"
-                "Servers can hide channels from new accounts. Verify this account in each "
-                "watched server, or set FLUXER_TOKEN to use an account that can already read "
-                "them. Until then, messages may be missing.",
-            )
+        title = "The notifier uses a new Fluxer account"
+        self.send_notice(
+            title,
+            Section(
+                title,
+                f"Fluxer kept rejecting the old login, so the notifier registered {username}. "
+                "Servers can hide channels from new accounts, so messages may be missing.",
+                action="Verify this account in each server, or set FLUXER_TOKEN to use an account "
+                "that can already read them.",
+            ),
         )
         del self.state["replacement_account"]
         self.save()
@@ -133,7 +134,7 @@ class Notifier:
                     log(f"joined server {guild['name']}")
                 accepted[code] = guild["id"]
             except (ApiError, RuntimeError) as exc:
-                self.failed(exc, f"invite {code}")
+                self.failed(exc, f"Invite {code}", invite=True)
 
     def servers(self, monitor: Monitor) -> list[str]:
         """The joined servers that a monitor covers."""
@@ -228,33 +229,34 @@ class Notifier:
         """Confirm new and changed monitors once, with what they would have matched."""
         entries = self.state["monitors"]
         since = snowflake_at(time.time() - LOOKBACK_SECONDS)
-        lines = []
+        items = []
         for monitor in self.watched.monitors:
             if not entries[monitor.name].get("announce"):
                 continue
-            lines.append(monitor.name)
             searches = monitor.searches()
             for guild_id in self.servers(monitor):
+                where = f"{monitor.name} in {self.guild_names[guild_id]}"
                 try:
                     count = sum(self.client.count(guild_id, body, since) for body in searches)
                 except ApiError as exc:
                     # The monitor's own check reports it again if it lasts.
-                    lines.append(f"- {self.guild_names[guild_id]}: search failed ({exc})")
+                    items.append((f"{where}: search failed ({exc})", ""))
                     continue
                 # Combined searches can find a message twice, and exclusions are not applied yet.
                 inexact = len(searches) > 1 or "exclude_contains" in monitor.filters
                 amount = f"up to {count}" if inexact else count
-                lines.append(f"- {self.guild_names[guild_id]}: {amount} in the last 7 days")
-            lines.append("")
-        if not lines:
+                items.append((f"{where}: {amount} in the last 7 days", ""))
+        if not items:
             return
-        self.mailer.send(
-            self.mailer.new_message(
-                "Fluxer monitor active",
-                "New or changed monitors, with the number of messages that match:\n\n"
-                + "\n".join(lines)
-                + "\nEarlier messages are not emailed. New ones arrive as digest emails.",
-            )
+        self.send_notice(
+            "Fluxer monitor active",
+            Section(
+                "New or changed monitors are active",
+                "This is how many messages match. Earlier ones are not emailed, new ones arrive as "
+                "digest emails.",
+                items,
+                problem=False,
+            ),
         )
         for entry in entries.values():
             entry.pop("announce", None)
@@ -263,7 +265,7 @@ class Notifier:
     def run(self, monitor: Monitor) -> int:
         """Search a monitor's servers and email new messages. Returns how many."""
         if not (monitor.servers or self.guild_names):
-            raise RuntimeError("the account has not joined any server; add an invite")
+            raise ApiError(404, "NO_SERVER", "The account has not joined any server.")
         entry = self.state["monitors"][monitor.name]
         notified = set(entry["notified_ids"])
         checked = time.time()
@@ -275,8 +277,8 @@ class Notifier:
             try:
                 messages = self.search(monitor, guild_id, entry, full)
             except ApiError as exc:
-                name = self.guild_names.get(guild_id, guild_id)
-                self.failed(exc, f"monitor {monitor.name!r}, server {name}")
+                name = self.guild_names.get(guild_id, f"server {guild_id}")
+                self.failed(exc, f"{monitor.name} in {name}")
                 continue
             searched[guild_id] = full
             fresh += [(guild_id, m) for m in messages if m["id"] not in notified]
@@ -322,26 +324,30 @@ class Notifier:
             cards.append(render_card(digest, self.build_post(guild_id, message, images)))
         groups = split_cards(cards)
         pending = list(enumerate(groups, start=1))
-        refusals = []
+        refusals = 0
+        refused = []
         while pending:
             part, group = pending.pop(0)
             try:
                 self.mailer.send(compose_digest(self.mailer, digest, group, part, len(groups)))
             except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused) as exc:
-                refusals.append(exc)
-                if is_transient(exc) or len(refusals) == MAX_REFUSALS:
+                refusals += 1
+                if is_transient(exc) or refusals == MAX_REFUSALS:
                     raise
+                answer = exc.smtp_error
+                answer = answer.decode("utf-8", "replace") if isinstance(answer, bytes) else answer
+                reason = f"{exc.smtp_code} {answer}"
                 # Halve the email until only the message that the server objects to is left.
                 log(f"the mail server refused {len(group)} message(s) for {monitor.name!r}: {exc}")
                 if len(group) == 1:
-                    exc.add_note(f"The mail server refuses this message: {group[0].url}")
+                    refused.append(group[0].url)
                 half = len(group) // 2
                 pending[:0] = [(part, cards) for cards in (group[:half], group[half:]) if half]
                 continue
             self.mark_notified(monitor, [card.message_id for card in group])
             log(f"emailed {len(group)} message(s) for {monitor.name!r}, part {part}/{len(groups)}")
-        if refusals:
-            raise refusals[-1]
+        if refused:
+            raise MessagesRefused(refused, reason)
 
     def build_post(self, guild_id: str, message: dict, images: dict[str, bytes]) -> Post:
         author = message["author"]

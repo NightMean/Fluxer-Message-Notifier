@@ -6,6 +6,7 @@ from unittest import mock
 
 from fluxer_notifier import __main__ as cli
 from fluxer_notifier import notifier, session
+from fluxer_notifier.errors import Failure, MessagesRefused, PollFailed
 from fluxer_notifier.fluxer import ApiError, FluxerClient, snowflake_at
 from fluxer_notifier.notifier import Notifier
 from fluxer_notifier.state import save_state
@@ -60,7 +61,7 @@ class PollTest(unittest.TestCase):
     def test_first_poll_announces_and_later_polls_email_each_message_once(self):
         first = self.poll()
         self.assertEqual(first.subjects, ["Fluxer monitor active"])
-        self.assertIn("- Ada's Workshop: 1 in the last 7 days", first.sent[0].get_content())
+        self.assertIn("in Ada's Workshop: 1 in the last 7 days", bodies(first.sent[0])[0])
 
         self.client.messages += [
             new_message(1, "first"),
@@ -191,8 +192,8 @@ class PollTest(unittest.TestCase):
             self.assertEqual(self.state["token"], "rejected")
             self.state["token_rejected_at"] -= session.REJECTION_GRACE
             mailer = self.poll()
-        self.assertEqual(mailer.subjects, ["Fluxer monitor uses a new account"])
-        self.assertIn("notifier1", mailer.sent[0].get_content())
+        self.assertEqual(mailer.subjects, ["The notifier uses a new Fluxer account"])
+        self.assertIn("notifier1", bodies(mailer.sent[0])[0])
         self.assertEqual(self.state["previous_accounts"][0]["token"], "rejected")
         self.assertEqual(self.poll().subjects, [])
 
@@ -220,13 +221,6 @@ class PollTest(unittest.TestCase):
             self.poll(fails_with="blocked content")
         self.assertEqual(self.poll().subjects, ["Workshop | New messages from Ada (1)"])
 
-    def test_every_failure_is_named_in_the_report(self):
-        self.client.joined["7"] = "Other"
-        self.client.failing_guilds = {"1": ApiError(500, "FIRST"), "7": ApiError(404, "SECOND")}
-        with self.assertRaisesRegex(ApiError, "SECOND") as caught:
-            self.poll(BOB, fails_with=None)
-        self.assertIn("FIRST", "".join(caught.exception.__notes__))
-
 
 class FailureReportTest(unittest.TestCase):
     def setUp(self):
@@ -251,13 +245,37 @@ class FailureReportTest(unittest.TestCase):
             self.assertFalse(cli.poll_once(self.config, self.mailer, self.reporter).ok)
 
     def test_same_failure_emails_once_per_day_but_new_kinds_still_report(self):
-        self.fail_with(ApiError(404, "UNKNOWN_GUILD"))
-        self.fail_with(ApiError(404, "UNKNOWN_GUILD"), at=300)
-        self.fail_with(ApiError(401, "SESSION_LOST"), at=600)
+        ada = Failure(ApiError(404, "UNKNOWN_GUILD"), "Ada in 1")
+        bob = Failure(ApiError(404, "UNKNOWN_GUILD"), "Bob in 7")
+        self.fail_with(PollFailed([ada]))
+        self.fail_with(PollFailed([ada]), at=300)
+        self.fail_with(PollFailed([ada, bob]), at=600)
+        self.fail_with(ApiError(401, "SESSION_LOST"), at=900)
+        no_access = "A monitor cannot read its server"
+        no_login = "All monitors are stopped: Fluxer rejected the login"
+        self.assertEqual(self.mailer.subjects, [no_access, no_access, no_login])
+        self.assertIn("Bob in 7", bodies(self.mailer.sent[1])[0])
+
+    def test_failure_that_needs_the_owner_comes_before_an_outage(self):
+        failures = [
+            Failure(ApiError(500, ""), "Down"),
+            Failure(MessagesRefused(["https://example.com/1"], "552 <blocked>"), "Refused"),
+        ]
+        self.fail_with(PollFailed(failures))
+        self.fail_with(PollFailed(failures), at=cli.TRANSIENT_ALERT_AFTER)
         self.assertEqual(
             self.mailer.subjects,
-            ["Fluxer monitor cannot read a server", "Fluxer monitor auth failure"],
+            ["One message could not be emailed", "One message could not be emailed (and 1 more)"],
         )
+        plain, html = bodies(self.mailer.sent[1])
+        self.assertIn("Fluxer has been unreachable for 3 hours", plain)
+        self.assertIn('href="https://example.com/1"', html)
+        self.assertIn("552 &lt;blocked&gt;", html)
+        self.assertNotIn("Traceback", plain)
+
+    def test_unexpected_error_includes_technical_details(self):
+        self.fail_with(KeyError("surprise"))
+        self.assertRegex(bodies(self.mailer.sent[0])[0], "(?s)Traceback.*KeyError: 'surprise'")
 
     def test_short_outage_is_not_emailed_but_a_long_one_is(self):
         outage = ApiError(502, "")
@@ -265,23 +283,25 @@ class FailureReportTest(unittest.TestCase):
         self.fail_with(outage, at=3600)
         self.assertEqual(self.mailer.subjects, [])
         self.fail_with(outage, at=cli.TRANSIENT_ALERT_AFTER)
-        self.assertEqual(self.mailer.subjects, ["Fluxer monitor error"])
+        self.assertEqual(self.mailer.subjects, ["Fluxer has been unreachable for 3 hours"])
 
     def test_damaged_state_is_reported_once_and_left_in_place(self):
         with open(self.path, "w", encoding="utf-8") as fh:
             fh.write("{broken")
         self.fail_with(AssertionError("must not connect"))
         self.fail_with(AssertionError("must not connect"), at=300)
-        self.assertEqual(self.mailer.subjects, ["Fluxer monitor error"])
-        self.assertIn("cannot read state file", self.mailer.sent[0].get_content())
+        subject = "All monitors are stopped: the state file is damaged"
+        self.assertEqual(self.mailer.subjects, [subject])
+        self.assertIn("cannot read state file", bodies(self.mailer.sent[0])[0])
         with open(self.path, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "{broken")
 
     def test_broken_monitors_file_is_reported_without_touching_the_state(self):
         self.write_monitors(ADA + "typo = 1")
         self.fail_with(AssertionError("must not connect"))
-        self.assertEqual(self.mailer.subjects, ["Fluxer monitor configuration error"])
-        self.assertIn("unknown setting 'typo'", self.mailer.sent[0].get_content())
+        subject = "All monitors are stopped: monitors.toml has a mistake"
+        self.assertEqual(self.mailer.subjects, [subject])
+        self.assertIn("unknown setting 'typo'", bodies(self.mailer.sent[0])[0])
 
     def test_failed_polls_retry_sooner_up_to_the_interval(self):
         delays = [cli.next_delay(failures, 10800, None) for failures in range(8)]

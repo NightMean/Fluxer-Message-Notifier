@@ -5,12 +5,12 @@ from __future__ import annotations
 import html
 import zlib
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from email.message import EmailMessage
 from zoneinfo import ZoneInfo
 
 from .fluxer import FLUXER_ORIGIN
 from .images import image_subtype
+from .layout import DIVIDER, page_html
 from .mailer import SmtpMailer
 from .text import (
     display_name,
@@ -350,17 +350,8 @@ def compose_digest(
             f'<p style="margin:0 0 16px 0;font-size:13px;color:#8a5a00">{part_text.strip()}</p>'
         )
 
-    divider = '\n    <div style="border-top:1px solid #ececf2;margin:0 0 16px 0"></div>'
-    generated = format_time(datetime.now(timezone.utc).isoformat(), digest.timezone)
-    body_html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"></head><body style="margin:0;padding:0;background:#f4f4f7">
-<div style="width:100%;max-width:640px;box-sizing:border-box;margin:0 auto;padding:20px 16px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#23222c">
-  <div style="width:100%;box-sizing:border-box;background:#ffffff;border:1px solid #e3e2ea;border-radius:10px;padding:20px">
-    {server_html}{part_html}{divider.join(card.html for card in cards)}
-  </div>
-  <div style="text-align:center;font-size:11px;color:#9a99a8;margin-top:12px">Fluxer Message Notifier &middot; {html.escape(generated)}</div>
-</div>
-</body></html>"""
+    content = server_html + part_html + DIVIDER.join(card.html for card in cards)
+    body_html = page_html(content, digest.timezone)
     body_text = (
         (f"{digest.server}\n\n" if digest.server else "")
         + part_text

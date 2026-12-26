@@ -17,7 +17,9 @@ RECIPIENTS_RE = re.compile(rf"{RECIPIENT}(?:\s*,\s*{RECIPIENT})*")
 
 
 class ConfigError(Exception):
-    pass
+    def __init__(self, message: str, problems: list[str] | None = None):
+        super().__init__("\n  - ".join([message, *(problems or [])]))
+        self.problems = problems or []
 
 
 def recipients(value: str) -> str:
@@ -103,5 +105,5 @@ def load_config(env: Mapping[str, str]) -> Config:
         timezone=timezone,
     )
     if problems:
-        raise ConfigError("invalid configuration:\n  - " + "\n  - ".join(problems))
+        raise ConfigError("invalid configuration:", problems)
     return config

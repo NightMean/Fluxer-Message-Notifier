@@ -56,7 +56,7 @@ def open_session(client: FluxerClient, state: dict, configured_token: str) -> No
             use_invites_of(client.current_user()["id"], state)
         except ApiError as exc:
             if exc.status == 401:
-                exc.add_note("Fluxer rejected FLUXER_TOKEN. Set a valid token.")
+                exc.add_note("FLUXER_TOKEN is no longer valid. Set a new one in the stack settings.")
             raise
         return
     if state.get("token"):
@@ -71,14 +71,20 @@ def open_session(client: FluxerClient, state: dict, configured_token: str) -> No
             log("stored session token rejected (401)")
             if time.time() - state.setdefault("token_rejected_at", time.time()) < REJECTION_GRACE:
                 exc.add_note(
-                    "Fluxer rejected the stored session token. If this lasts for "
-                    f"{REJECTION_GRACE // 3600} hours, the notifier registers a new account. To "
-                    "use an existing account, set FLUXER_TOKEN."
+                    f"If this lasts for {REJECTION_GRACE // 3600} hours, the notifier registers a "
+                    "new account, which you must then verify in each server. To avoid that, set "
+                    "FLUXER_TOKEN to a valid token of the current account."
                 )
                 raise
             client.token = ""
     if time.time() - int(state.get("last_register_at") or 0) < REGISTRATION_COOLDOWN:
-        raise ApiError(401, "SESSION_LOST", "token invalid and recent registration")
+        exc = ApiError(401, "SESSION_LOST", "token invalid and recent registration")
+        exc.add_note(
+            "The notifier registered a new account less than "
+            f"{REGISTRATION_COOLDOWN // 3600} hours ago, so it waits before it registers another. "
+            "To use an existing account, set FLUXER_TOKEN."
+        )
+        raise exc
     replaced = bool(state.get("token"))
     result = register_account(client, state)
     if replaced:

@@ -269,5 +269,5 @@ def load_monitors(path: str) -> MonitorFile:
         invites = []
     default_interval = read_interval(data, problems)
     if problems:
-        raise ConfigError(f"invalid monitors file {path}:\n  - " + "\n  - ".join(problems))
+        raise ConfigError(f"invalid monitors file {path}:", problems)
     return MonitorFile(tuple(monitors), tuple(invites), default_interval)

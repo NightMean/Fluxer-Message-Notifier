@@ -174,16 +174,11 @@ starts over.
 | --- | --- |
 | `no new messages` in the log | Normal. `checked 0 of 2 monitor(s)` means that none was due. |
 | `INDEXING` in the log | Fluxer is rebuilding its search index. A retry catches up. |
-| `cannot read state file` in the log or email | The state file is damaged. Restore it, or delete it to start over with a new account. |
-| "Fluxer monitor configuration error" email | `monitors.toml` is missing or has mistakes. The email lists them. |
-| "Fluxer monitor cannot read a server" email | A server or channel in `monitors.toml` is wrong, was deleted, or the account cannot see it. Check the ID, and the account's membership and verification. |
-| "Fluxer monitor auth failure" email | Fluxer rejected the session token. The email says what happens next. |
-| `The mail server refuses this message` in an email | That message is not emailed, for example because of a blocked link. The others are. Open it with the link in the email. |
-| "Fluxer monitor uses a new account" email | The stored token was rejected and a new account was registered. Verify it in each server, or set `FLUXER_TOKEN`. |
 
-The same kind of failure is emailed at most once per 24 hours. It names
-everything that failed in that check. Network errors, temporary mail and Fluxer server errors, and
-index rebuilds are emailed only when they last longer than 3 hours.
+When something fails, you get an email that says what is affected and what to do. Its technical details
+are in the container log. The same failure is emailed at most once per 24 hours. Network errors,
+temporary mail and Fluxer server errors, and index rebuilds are emailed only when they last longer than
+3 hours.
 
 ## Development
 
