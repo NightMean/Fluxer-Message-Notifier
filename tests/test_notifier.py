@@ -1,4 +1,5 @@
 import os
+import smtplib
 import tempfile
 import unittest
 from unittest import mock
@@ -150,10 +151,45 @@ class PollTest(unittest.TestCase):
         self.state["token"] = "rejected"
         account = {"token": "new", "user_id": "98", "user": {"username": "notifier1"}}
         with mock.patch.object(session, "register_account", return_value=account):
+            self.poll(fails_with="401")
+            self.assertEqual(self.state["token"], "rejected")
+            self.state["token_rejected_at"] -= session.REJECTION_GRACE
             mailer = self.poll()
         self.assertEqual(mailer.subjects, ["Fluxer monitor uses a new account"])
         self.assertIn("notifier1", mailer.sent[0].get_content())
+        self.assertEqual(self.state["previous_accounts"][0]["token"], "rejected")
         self.assertEqual(self.poll().subjects, [])
+
+    def test_another_account_uses_the_invites_again(self):
+        self.state |= {"user_id": "99", "joined_invites": {"abc": "1"}}
+        self.poll()
+        self.assertEqual(self.state["joined_invites"], {"abc": "1"})
+        with mock.patch.object(self.client, "current_user", return_value={"id": "50"}):
+            self.poll()
+        self.assertEqual(self.state["joined_invites"], {})
+
+    def test_refused_message_does_not_hold_back_the_others(self):
+        self.poll()
+        self.client.messages += [new_message(n, f"text {n}") for n in range(5)]
+        self.client.messages.append(new_message(9, "forbidden"))
+
+        def send(mailer, msg):
+            if "forbidden" in bodies(msg)[0]:
+                raise smtplib.SMTPDataError(552, b"blocked content")
+            mailer.sent.append(msg)
+
+        with mock.patch.object(FakeMailer, "send", send):
+            self.poll(fails_with="blocked content")
+            self.client.messages.append(new_message(10, "later"))
+            self.poll(fails_with="blocked content")
+        self.assertEqual(self.poll().subjects, ["Workshop | New messages from Ada (1)"])
+
+    def test_every_failure_is_named_in_the_report(self):
+        self.client.joined["7"] = "Other"
+        self.client.failing_guilds = {"1": ApiError(500, "FIRST"), "7": ApiError(404, "SECOND")}
+        with self.assertRaisesRegex(ApiError, "SECOND") as caught:
+            self.poll(BOB, fails_with=None)
+        self.assertIn("FIRST", "".join(caught.exception.__notes__))
 
 
 class FailureReportTest(unittest.TestCase):

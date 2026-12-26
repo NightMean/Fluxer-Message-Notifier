@@ -131,6 +131,8 @@ The notifier reads messages through a normal Fluxer account:
 - With `FLUXER_TOKEN`, it uses that account and never creates one.
 - Without it, the first poll registers an instant account, solves Fluxer's ALTCHA proof of work
   and stores the session token in the state file.
+- When Fluxer rejects the stored token, you get an email. After 6 hours of rejections the notifier
+  registers a new account. The old token stays in the state file under `previous_accounts`.
 
 Some servers hide channels until an account has a confirmed email or passes their own
 verification. Do that once for the notifier's account; it only sees what the account can read.
@@ -164,11 +166,13 @@ starts over.
 | `cannot read state file` in the log or email | The state file is damaged. Restore it, or delete it to start over with a new account. |
 | "Fluxer monitor configuration error" email | `monitors.toml` is missing or has mistakes. The email lists them. |
 | "Fluxer monitor cannot read a server" email | A server or channel in `monitors.toml` is wrong, was deleted, or the account cannot see it. Check the ID, and the account's membership and verification. |
-| "Fluxer monitor auth failure" email | Fluxer rejected the session token and the notifier has no other account. |
+| "Fluxer monitor auth failure" email | Fluxer rejected the session token. The email says what happens next. |
+| `The mail server refuses this message` in an email | That message is not emailed, for example because of a blocked link. The others are. Open it with the link in the email. |
 | "Fluxer monitor uses a new account" email | The stored token was rejected and a new account was registered. Verify it in each server, or set `FLUXER_TOKEN`. |
 
-The same kind of failure is emailed at most once per 24 hours. Network errors, Fluxer server errors
-and index rebuilds are emailed only when they last longer than 3 hours.
+The same kind of failure is emailed at most once per 24 hours. It names
+everything that failed in that check. Network errors, temporary mail and Fluxer server errors, and
+index rebuilds are emailed only when they last longer than 3 hours.
 
 ## Development
 

@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import io
 import json
 import unittest
@@ -48,9 +49,9 @@ class RequestTest(unittest.TestCase):
         limited = self.http_error(429, {"code": "RATE_LIMITED", "retry_after": 7.5})
         ok = mock.MagicMock()
         ok.__enter__.return_value.read.return_value = b'{"ok": 1}'
-        result, _calls, waits = self.call(
-            limited, self.http_error(502, {}), TimeoutError("read timed out"), ok
-        )
+        cut_off = self.http_error(502, {})
+        cut_off.read = mock.Mock(side_effect=http.client.IncompleteRead(b""))
+        result, _calls, waits = self.call(limited, cut_off, TimeoutError("read timed out"), ok)
         self.assertEqual(result, {"ok": 1})
         self.assertEqual(waits[0], 7.5)
 

@@ -56,6 +56,8 @@ class Post:
 
 @dataclass(frozen=True)
 class Card:
+    message_id: str
+    url: str
     html: str
     text: str
     avatars: dict[str, bytes]  # by content id, like the images
@@ -254,7 +256,7 @@ def render_card(digest: Digest, post: Post) -> Card:
     if post.reply_avatar:
         avatars[f"reply-avatar-{reply['author']['id']}"] = post.reply_avatar
     embedded = {f"image-{image_id}": data for image_id, data in images.items()}
-    return Card(card_html, card_text, avatars, embedded)
+    return Card(message["id"], url, card_html, card_text, avatars, embedded)
 
 
 def split_cards(cards: list[Card]) -> list[list[Card]]:

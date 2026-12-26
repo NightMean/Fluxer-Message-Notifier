@@ -11,7 +11,7 @@ import traceback
 
 from . import __version__
 from .config import Config, ConfigError, load_config, read_env_file
-from .fluxer import ApiError
+from .errors import ApiError, is_transient
 from .log import log
 from .mailer import FileMailer, SmtpMailer
 from .monitors import load_monitors
@@ -40,9 +40,11 @@ class FailureReporter:
             state = None
         record = {**self.record, **((state or {}).get("failures") or {})}
         self.record = record
-        record.setdefault("since", now)
-
-        waiting = isinstance(exc, ApiError) and exc.transient
+        waiting = is_transient(exc)
+        if waiting:
+            record.setdefault("since", now)
+        else:
+            record.pop("since", None)  # the owner is told about this now
         if not waiting or now - record["since"] >= TRANSIENT_ALERT_AFTER:
             kind, subject, text = describe_failure(exc)
             if now - record.get(kind, 0) > ERROR_NOTIFY_INTERVAL:
@@ -95,8 +97,7 @@ def describe_failure(exc: Exception) -> tuple[str, str, str]:
             return (
                 "auth",
                 "Fluxer monitor auth failure",
-                "Fluxer rejected the session token and no replacement account is available "
-                f"yet. The next poll tries again. To use an existing account, set FLUXER_TOKEN.\n\n{detail}",
+                f"The notifier cannot sign in to Fluxer. The next poll tries again.\n\n{detail}",
             )
         if exc.code in ("UNKNOWN_GUILD", "UNKNOWN_CHANNEL"):
             return (

@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 
 from . import USER_AGENT
+from .errors import ApiError
 from .log import log
 
 FLUXER_ORIGIN = "https://fluxer.com"
@@ -24,26 +25,16 @@ FORWARD = 1  # message reference type
 USER_MESSAGE_TYPES = (0, 19)  # ordinary messages and replies; the rest are system notices
 
 
-class ApiError(Exception):
-    def __init__(self, status: int, code: str, body: dict | str = ""):
-        super().__init__(f"HTTP {status} {code}" if status else code)
-        self.status = status
-        self.code = code
-        self.body = body
-
-    @property
-    def transient(self) -> bool:
-        """Whether the same request may succeed later. Status 0 means no HTTP answer."""
-        return self.status in (0, 429) or self.status >= 500
-
-
 def snowflake_at(timestamp: float) -> int:
     """The lowest id that can belong to something created at this Unix time."""
     return (int(timestamp * 1000) - SNOWFLAKE_EPOCH_MS) << 22
 
 
 def http_error(exc: urllib.error.HTTPError) -> ApiError:
-    raw = exc.read().decode("utf-8", "replace")
+    try:
+        raw = exc.read().decode("utf-8", "replace")
+    except (OSError, http.client.HTTPException):
+        raw = ""  # the status alone decides what happens next
     try:
         body = json.loads(raw)
     except ValueError:
@@ -82,6 +73,8 @@ class FluxerClient:
             state["media_base"] = (endpoints.get("media") or "").rstrip("/")
         except Exception as exc:  # noqa: BLE001 - discovery is best effort
             if not state.get("api_base"):
+                if isinstance(exc, OSError | http.client.HTTPException):
+                    raise ApiError(0, "NETWORK", f"{type(exc).__name__}: {exc}") from exc
                 raise
             log(f"discovery failed ({exc}); using cached API base")
         return cls(state["api_base"], state.get("media_base") or "")

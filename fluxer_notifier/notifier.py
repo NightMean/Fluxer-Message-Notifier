@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import smtplib
 import time
 from collections.abc import Callable
 
@@ -15,7 +16,8 @@ from .digest import (
     render_card,
     split_cards,
 )
-from .fluxer import FORWARD, MAX_DOWNLOAD_BYTES, ApiError, FluxerClient, snowflake_at
+from .errors import ApiError, is_transient
+from .fluxer import FORWARD, MAX_DOWNLOAD_BYTES, FluxerClient, snowflake_at
 from .images import AvatarLoader, load_attachment_image
 from .log import log
 from .mailer import SmtpMailer
@@ -25,6 +27,7 @@ from .text import display_name
 
 LOOKBACK_SECONDS = 7 * 24 * 3600
 MAX_DIGEST_IMAGE_BYTES = 60_000_000  # held in memory at once; further images are linked
+MAX_REFUSALS = 15  # per digest; more means the server refuses everything
 
 
 class Notifier:
@@ -49,8 +52,11 @@ class Notifier:
 
     def poll(self) -> None:
         """Email new messages. A failing monitor or server does not hold back the others."""
-        open_session(self.client, self.state, self.config.token)
-        self.save()
+        self.save()  # fail before registering an account that could not be stored
+        try:
+            open_session(self.client, self.state, self.config.token)
+        finally:
+            self.save()
         self.announce_replacement_account()
 
         self.guild_names = self.client.guilds()
@@ -68,8 +74,10 @@ class Notifier:
         log(f"done: emailed {total} message(s)" if total else "no new messages")
         if self.errors:
             # Report what needs the owner's attention before what may pass by itself.
-            self.errors.sort(key=lambda error: getattr(error, "transient", False))
-            raise self.errors[0]
+            first, *others = sorted(self.errors, key=is_transient)
+            for error in others:
+                first.add_note("\n".join(["Also failed:", *error.__notes__, f"Error: {error}"]))
+            raise first
 
     def failed(self, exc: Exception, where: str) -> None:
         log(f"{where} failed: {type(exc).__name__}: {exc}")
@@ -238,18 +246,37 @@ class Notifier:
             budget -= sum(map(len, images.values()))
             cards.append(render_card(digest, self.build_post(guild_id, message, images)))
         groups = split_cards(cards)
-        remaining = [message["id"] for _guild_id, message in messages]
-        for part, group in enumerate(groups, start=1):
-            self.mailer.send(compose_digest(self.mailer, digest, group, part, len(groups)))
-            self.mark_notified(monitor, remaining[: len(group)])
-            remaining = remaining[len(group) :]
+        pending = list(enumerate(groups, start=1))
+        refusals = []
+        while pending:
+            part, group = pending.pop(0)
+            try:
+                self.mailer.send(compose_digest(self.mailer, digest, group, part, len(groups)))
+            except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused) as exc:
+                refusals.append(exc)
+                if is_transient(exc) or len(refusals) == MAX_REFUSALS:
+                    raise
+                # Halve the email until only the message that the server objects to is left.
+                log(f"the mail server refused {len(group)} message(s) for {monitor.name!r}: {exc}")
+                if len(group) == 1:
+                    exc.add_note(f"The mail server refuses this message: {group[0].url}")
+                half = len(group) // 2
+                pending[:0] = [(part, cards) for cards in (group[:half], group[half:]) if half]
+                continue
+            self.mark_notified(monitor, [card.message_id for card in group])
             log(f"emailed {len(group)} message(s) for {monitor.name!r}, part {part}/{len(groups)}")
+        if refusals:
+            raise refusals[-1]
 
     def build_post(self, guild_id: str, message: dict, images: dict[str, bytes]) -> Post:
         author = message["author"]
         key = (guild_id, author["id"])
         if key not in self.members:
-            self.members[key] = self.client.member(*key)
+            try:
+                self.members[key] = self.client.member(*key)
+            except ApiError as exc:
+                log(f"no server profile for user {author['id']} ({exc}); using the account's name")
+                self.members[key] = None
         member = self.members[key] or {"user": author}
         reply = self.find_reply(message)
         reply_author = (reply or {}).get("author") or {}

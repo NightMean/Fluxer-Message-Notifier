@@ -13,6 +13,10 @@ from .log import log
 
 FROM_NAME = "Fluxer Monitor"
 IMPLICIT_TLS_PORT = 465
+TIMEOUT = 30
+# RFC 5321: the server may check a message this long before it answers. Giving up sooner
+# would send an accepted digest again.
+DELIVERY_TIMEOUT = 600
 
 
 class SmtpMailer:
@@ -35,15 +39,23 @@ class SmtpMailer:
         context = ssl.create_default_context()
         if config.smtp_port == IMPLICIT_TLS_PORT:
             smtp = smtplib.SMTP_SSL(
-                config.smtp_host, config.smtp_port, timeout=30, context=context
+                config.smtp_host, config.smtp_port, timeout=TIMEOUT, context=context
             )
         else:
-            smtp = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=30)
-        with smtp:
+            smtp = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=TIMEOUT)
+        try:
             if config.smtp_port != IMPLICIT_TLS_PORT:
                 smtp.starttls(context=context)
             smtp.login(config.smtp_user, config.smtp_password)
+            smtp.sock.settimeout(DELIVERY_TIMEOUT)
             refused = smtp.send_message(msg)
+            try:
+                smtp.sock.settimeout(TIMEOUT)
+                smtp.quit()
+            except OSError as exc:  # includes every smtplib error
+                log(f"the mail server accepted the email but did not say goodbye: {exc}")
+        finally:
+            smtp.close()
         if refused:
             log(f"the mail server refused {len(refused)} recipient(s) of {msg['Subject']!r}")
 

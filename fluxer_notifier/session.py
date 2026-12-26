@@ -10,6 +10,8 @@ from .fluxer import ApiError, FluxerClient
 from .log import log
 
 REGISTRATION_COOLDOWN = 6 * 3600
+# A new account cannot read what the old one was verified for, so one rejection is not enough.
+REJECTION_GRACE = 6 * 3600
 
 
 def register_account(client: FluxerClient, state: dict) -> dict:
@@ -44,29 +46,54 @@ def register_account(client: FluxerClient, state: dict) -> dict:
 def open_session(client: FluxerClient, state: dict, configured_token: str) -> None:
     """Give the client a working token.
 
-    Registers an account when ``state`` has none or its token was rejected. A
-    replacement is noted in ``state["replacement_account"]`` until the owner is told.
+    Registers an account when ``state`` has none, or when its token has been rejected for
+    ``REJECTION_GRACE``. The old account then stays in ``state["previous_accounts"]``, and the
+    new one is noted in ``state["replacement_account"]`` until the owner is told.
     """
     if configured_token:
         client.token = configured_token
-        client.current_user()
+        try:
+            use_invites_of(client.current_user()["id"], state)
+        except ApiError as exc:
+            if exc.status == 401:
+                exc.add_note("Fluxer rejected FLUXER_TOKEN. Set a valid token.")
+            raise
         return
     if state.get("token"):
         client.token = state["token"]
         try:
-            client.current_user()
+            use_invites_of(client.current_user()["id"], state)
+            state.pop("token_rejected_at", None)
             return
         except ApiError as exc:
             if exc.status != 401:
                 raise
             log("stored session token rejected (401)")
+            if time.time() - state.setdefault("token_rejected_at", time.time()) < REJECTION_GRACE:
+                exc.add_note(
+                    "Fluxer rejected the stored session token. If this lasts for "
+                    f"{REJECTION_GRACE // 3600} hours, the notifier registers a new account. To "
+                    "use an existing account, set FLUXER_TOKEN."
+                )
+                raise
             client.token = ""
     if time.time() - int(state.get("last_register_at") or 0) < REGISTRATION_COOLDOWN:
         raise ApiError(401, "SESSION_LOST", "token invalid and recent registration")
     replaced = bool(state.get("token"))
     result = register_account(client, state)
+    if replaced:
+        old = {"token": state["token"], "user_id": state.get("user_id")}
+        state.setdefault("previous_accounts", []).append(old)
     client.token = state["token"] = result["token"]
     state["user_id"] = result["user_id"]
-    state["joined_invites"] = {}
+    state.pop("token_rejected_at", None)
+    use_invites_of(result["user_id"], state)
     if replaced:
         state["replacement_account"] = result["user"]["username"]
+
+
+def use_invites_of(user_id: str, state: dict) -> None:
+    """Forget the accepted invites when they belong to another account."""
+    if state.get("invites_account", state.get("user_id")) != user_id:
+        state["joined_invites"] = {}
+    state["invites_account"] = user_id
