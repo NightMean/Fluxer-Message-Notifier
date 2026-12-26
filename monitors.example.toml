@@ -12,6 +12,8 @@ discord_name = "Fluxer Monitor"
 
 # Email the default recipient when something fails. The container log has the failures too.
 failure_emails = true
+outage_email_after = "3 hours"     # shorter outages are only logged
+failure_email_every = "1 day"      # how often the same failure is emailed again
 
 # Each [[monitor]] is one search with its own email. The name is the email subject.
 [[monitor]]

@@ -327,7 +327,7 @@ class FailureReportTest(unittest.TestCase):
             Failure(MessagesRefused("email", ["https://example.com/1"], "552 <blocked>"), "Refused"),
         ]
         self.fail_with(PollFailed(failures))
-        self.fail_with(PollFailed(failures), at=cli.TRANSIENT_ALERT_AFTER)
+        self.fail_with(PollFailed(failures), at=3 * 3600)
         self.assertEqual(
             self.mailer.subjects,
             ["One message could not be emailed", "One message could not be emailed (and 1 more)"],
@@ -347,8 +347,17 @@ class FailureReportTest(unittest.TestCase):
         self.fail_with(outage)
         self.fail_with(outage, at=3600)
         self.assertEqual(self.mailer.subjects, [])
-        self.fail_with(outage, at=cli.TRANSIENT_ALERT_AFTER)
+        self.fail_with(outage, at=3 * 3600)
         self.assertEqual(self.mailer.subjects, ["Fluxer has been unreachable for 3 hours"])
+
+    def test_times_of_failure_emails_can_be_set(self):
+        self.write_monitors('outage_email_after = "30 minutes"\nfailure_email_every = "2 hours"\n' + ADA)
+        for minutes in (0, 20, 30, 100, 151):
+            self.fail_with(ApiError(502, ""), at=minutes * 60)
+        self.assertEqual(
+            self.mailer.subjects,
+            ["Fluxer has been unreachable for 30 minutes", "Fluxer has been unreachable for 3 hours"],
+        )
 
     def test_damaged_state_is_reported_once_and_left_in_place(self):
         with open(self.path, "w", encoding="utf-8") as fh:

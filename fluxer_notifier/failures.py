@@ -68,7 +68,9 @@ def explain(failures: list[Failure], outage_seconds: float = 0) -> list[Section]
 
 
 def duration(seconds: float) -> str:
-    hours = max(1, round(seconds / 3600))
+    if seconds < 3600:
+        return f"{max(1, round(seconds / 60))} minutes"
+    hours = round(seconds / 3600)
     if hours < 48:
         return f"{hours} hour{'s' if hours > 1 else ''}"
     return f"{round(hours / 24)} days"

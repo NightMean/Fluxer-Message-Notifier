@@ -17,7 +17,15 @@ from .mailer import FROM_NAME
 T = TypeVar("T")
 
 OPTIONS = {"name", "servers", "interval", "email", "email_to", "discord_webhooks", "discord_name"}
-FILE_OPTIONS = {"invites", "interval", "discord_name", "failure_emails", "monitor"}
+FILE_OPTIONS = {
+    "invites",
+    "interval",
+    "discord_name",
+    "failure_emails",
+    "outage_email_after",
+    "failure_email_every",
+    "monitor",
+}
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
 
 MIN_INTERVAL = 5 * 60
@@ -208,13 +216,15 @@ def read_list(table: dict, name: str, convert: Callable[[object], T]) -> list[T]
     return list(dict.fromkeys(convert(item) for item in items))
 
 
-def read_interval(table: dict, problems: list[str], where: str = "") -> int:
-    """The interval setting of a monitor or of the whole file, 0 without one."""
+def read_interval(
+    table: dict, problems: list[str], where: str = "", name: str = "interval", default: int = 0
+) -> int:
+    """A setting that is a length of time."""
     try:
-        return interval(table["interval"]) if "interval" in table else 0
+        return interval(table[name]) if name in table else default
     except ValueError as exc:
-        problems.append(f"{where}interval: {exc}")
-        return 0
+        problems.append(f"{where}{name}: {exc}")
+        return default
 
 
 def read_username(table: dict, problems: list[str], where: str = "") -> str:
@@ -292,12 +302,30 @@ def read_toml(path: str) -> dict:
         return tomllib.loads(fh.read())
 
 
-def wants_failure_emails(path: str) -> bool:
-    """Whether to email failures. Also works for a file whose settings have mistakes."""
+@dataclass(frozen=True)
+class FailureEmails:
+    wanted: bool = True
+    outage_after: int = 3 * 3600  # outages that end sooner are only logged
+    every: int = 24 * 3600  # for the same failure
+
+
+def read_failure_emails(data: dict, problems: list[str]) -> FailureEmails:
+    if not isinstance(data.get("failure_emails", True), bool):
+        problems.append("failure_emails: expected true or false")
+    default = FailureEmails()
+    return FailureEmails(
+        data.get("failure_emails") is not False,
+        read_interval(data, problems, name="outage_email_after", default=default.outage_after),
+        read_interval(data, problems, name="failure_email_every", default=default.every),
+    )
+
+
+def load_failure_emails(path: str) -> FailureEmails:
+    """When to email failures. Also works for a file whose settings have mistakes."""
     try:
-        return read_toml(path).get("failure_emails") is not False
+        return read_failure_emails(read_toml(path), [])
     except (OSError, ValueError):
-        return True  # the setting cannot be read
+        return FailureEmails()
 
 
 def load_monitors(path: str) -> MonitorFile:
@@ -325,8 +353,7 @@ def load_monitors(path: str) -> MonitorFile:
     except ValueError as exc:
         problems.append(f"invites: {exc}")
         invites = []
-    if not isinstance(data.get("failure_emails", True), bool):
-        problems.append("failure_emails: expected true or false")
+    read_failure_emails(data, problems)
     default_interval = read_interval(data, problems)
     discord_name = read_username(data, problems) or FROM_NAME
     if problems:

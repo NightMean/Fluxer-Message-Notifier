@@ -18,21 +18,16 @@ from .failures import explain, keys_of, log_failure
 from .layout import compose_notice
 from .log import log
 from .mailer import FileMailer, SmtpMailer
-from .monitors import load_monitors, wants_failure_emails
+from .monitors import load_failure_emails, load_monitors
 from .notifier import Notifier
 from .state import StateError, load_state, save_state
 
-ERROR_NOTIFY_INTERVAL = 24 * 3600
-TRANSIENT_ALERT_AFTER = 3 * 3600  # outages that end sooner are only logged
 FIRST_RETRY_SECONDS = 300
 HEALTH_GRACE_SECONDS = 3600  # allowed on top of the poll interval
 
 
 class FailureReporter:
-    """Emails the owner about failed polls, at most once a day about the same one.
-
-    ``failure_emails = false`` in the monitors file turns this off. The log has every failure.
-    """
+    """Emails the owner about failed polls, as set in the monitors file. The log has every failure."""
 
     def __init__(self, config: Config, mailer: SmtpMailer):
         self.config = config
@@ -42,6 +37,7 @@ class FailureReporter:
     def report(self, exc: Exception) -> None:
         failures = exc.failures if isinstance(exc, PollFailed) else [Failure(exc)]
         now = time.time()
+        emails = load_failure_emails(self.config.monitors_file)
         try:
             state = load_state(self.config.state_file)
         except StateError:
@@ -53,12 +49,12 @@ class FailureReporter:
             since = record.setdefault("since", now)
         else:
             record.pop("since", None)
-        if since is None or now - since < TRANSIENT_ALERT_AFTER:
+        if since is None or now - since < emails.outage_after:
             failures = [failure for failure in failures if not is_transient(failure.error)]
 
         keys = [key for failure in failures for key in keys_of(failure)]
-        unsent = any(now - record.get(key, 0) > ERROR_NOTIFY_INTERVAL for key in keys)
-        if unsent and wants_failure_emails(self.config.monitors_file):
+        unsent = any(now - record.get(key, 0) > emails.every for key in keys)
+        if unsent and emails.wanted:
             sections = explain(failures, now - since if since else 0)
             subject = sections[0].title
             if len(sections) > 1:
@@ -67,7 +63,7 @@ class FailureReporter:
                 self.mailer.send(
                     compose_notice(self.mailer, subject, sections, self.config.timezone)
                 )
-                for key in [k for k, sent in record.items() if now - sent > ERROR_NOTIFY_INTERVAL]:
+                for key in [k for k, sent in record.items() if now - sent > emails.every]:
                     if key != "since":
                         del record[key]
                 record.update(dict.fromkeys(keys, now))
