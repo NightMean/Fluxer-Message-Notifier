@@ -16,7 +16,7 @@ from .mailer import FROM_NAME
 
 T = TypeVar("T")
 
-OPTIONS = {"name", "servers", "interval", "email", "email_to", "discord_webhooks"}
+OPTIONS = {"name", "servers", "interval", "email", "email_to", "discord_webhooks", "discord_name"}
 FILE_OPTIONS = {"invites", "interval", "discord_name", "monitor"}
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
 
@@ -148,6 +148,7 @@ class Monitor:
     interval: int = 0  # seconds between checks; 0: the file's interval
     email: bool = True
     webhooks: tuple[Webhook, ...] = ()
+    discord_name: str = ""  # sender of its Discord posts; empty: the file's name
 
     @property
     def channels(self) -> set[str]:
@@ -193,7 +194,7 @@ class MonitorFile:
     monitors: tuple[Monitor, ...]
     invites: tuple[str, ...]
     interval: int = 0  # for monitors without their own; 0: POLL_INTERVAL_SECONDS
-    discord_name: str = FROM_NAME  # sender of the Discord posts
+    discord_name: str = FROM_NAME  # for monitors without their own
 
     @property
     def names(self) -> set[str]:
@@ -214,6 +215,15 @@ def read_interval(table: dict, problems: list[str], where: str = "") -> int:
     except ValueError as exc:
         problems.append(f"{where}interval: {exc}")
         return 0
+
+
+def read_username(table: dict, problems: list[str], where: str = "") -> str:
+    """The Discord name of a monitor or of the whole file, empty without one."""
+    try:
+        return username(table["discord_name"]) if "discord_name" in table else ""
+    except ValueError as exc:
+        problems.append(f"{where}discord_name: {exc}")
+        return ""
 
 
 def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
@@ -257,6 +267,7 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
     monitor = Monitor(
         email=email,
         webhooks=tuple(attempt("discord_webhooks", Webhook.parse)),
+        discord_name=read_username(table, problems, f"{where}: "),
         interval=read_interval(table, problems, f"{where}: "),
         name=" ".join(attempt("name", text)),
         servers=tuple(attempt("servers", snowflake)),
@@ -303,11 +314,7 @@ def load_monitors(path: str) -> MonitorFile:
         problems.append(f"invites: {exc}")
         invites = []
     default_interval = read_interval(data, problems)
-    discord_name = FROM_NAME
-    try:
-        discord_name = username(data.get("discord_name", FROM_NAME))
-    except ValueError as exc:
-        problems.append(f"discord_name: {exc}")
+    discord_name = read_username(data, problems) or FROM_NAME
     if problems:
         raise ConfigError(f"invalid monitors file {path}:", problems)
     return MonitorFile(tuple(monitors), tuple(invites), default_interval, discord_name)

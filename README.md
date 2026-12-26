@@ -83,6 +83,7 @@ sends an email that lists every problem.
 | `email_to` | One or more recipients of this monitor's emails, instead of `FLUXER_EMAIL_TO`. They see each other's addresses. |
 | `email` | `false`: this monitor sends no emails, only Discord posts. |
 | `discord_webhooks` | One or more Discord webhooks that get this monitor's messages. See [Discord](#discord). |
+| `discord_name` | Sender of this monitor's Discord posts, instead of the name for the whole file. |
 | `interval` | Time between checks, from `"5 minutes"` to `"6 days"`, instead of the interval of the whole file. |
 | `users`, `exclude_users` | from these user IDs. |
 | `author_types`, `exclude_author_types` | from a `user`, `bot` or `webhook`. |
@@ -136,7 +137,9 @@ At the next check, or at once after a restart, the channel gets a short post tha
 works and links to what is monitored in Fluxer. New messages follow as embeds, oldest first, with text,
 quoted reply, images and file links. The title of an embed opens the message in Fluxer.
 
-- Posts come from "Fluxer Monitor". To change the name, set `discord_name` above the first `[[monitor]]`.
+- Posts come from "Fluxer Monitor". To change the name, set `discord_name` above the first `[[monitor]]`,
+  or in a monitor for its posts only.
+- Monitors can use the same webhook, for example each with its own `discord_name`.
 - A webhook without an icon gets the notifier's icon. To use another one, set it in Discord before you
   add the webhook here, or at any time later.
 - Several webhooks are separated by commas. Each one, and the email, gets every message once, also when

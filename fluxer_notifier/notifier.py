@@ -294,7 +294,7 @@ class Notifier:
                 except (DiscordError, ValueError) as exc:
                     log(f"no icon for {webhook.channel}: {exc}")  # posts work without it
                 try:
-                    self.post(webhook, self.greeting(monitor), {})
+                    self.post(monitor, webhook, self.greeting(monitor), {})
                     greeted.append(webhook.channel)
                 except DiscordError as exc:
                     self.failed(exc, webhook_name(monitor, webhook))
@@ -302,8 +302,11 @@ class Notifier:
                 entry["greeted"] = greeted
                 self.save()
 
-    def post(self, webhook: Webhook, payload: dict, files: dict[str, bytes]) -> None:
-        self.poster.post(webhook, {"username": self.watched.discord_name, **payload}, files)
+    def post(
+        self, monitor: Monitor, webhook: Webhook, payload: dict, files: dict[str, bytes]
+    ) -> None:
+        sender = monitor.discord_name or self.watched.discord_name
+        self.poster.post(webhook, {"username": sender, **payload}, files)
 
     def greeting(self, monitor: Monitor) -> dict:
         guild_ids = self.servers(monitor)
@@ -428,7 +431,7 @@ class Notifier:
 
         def send(cards: list[DiscordCard], _part: int, _parts: int) -> None:
             for payload, files in compose_posts(digest.title, cards):
-                self.post(webhook, payload, files)
+                self.post(monitor, webhook, payload, files)
 
         def refusal(exc: Exception) -> str:
             refused = isinstance(exc, DiscordError) and exc.status in (400, 413)

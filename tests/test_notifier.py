@@ -230,8 +230,7 @@ class PollTest(unittest.TestCase):
         self.poll()
         self.client.messages.append(new_message(1, "before Discord"))
         self.poll()
-        self.poll('discord_name = "News bot"\n' + monitor)
-        self.assertEqual({p["username"] for _, p in self.poster.posts}, {"News bot"})
+        self.poll(monitor)
         greeting = [
             "New messages of **Workshop \\| New messages from Ada** in "
             "[Ada's Workshop](https://fluxer.com/channels/1) arrive here from now on."
@@ -248,6 +247,17 @@ class PollTest(unittest.TestCase):
         self.assertEqual(self.poster.take(), [("1", ["first", "second"])])
         self.poll(monitor)
         self.assertEqual(self.poster.take(), [])
+
+    def test_monitors_share_a_webhook_under_their_own_names(self):
+        webhook = DISCORD.format(f'"{WEBHOOKS}1/a"')
+        bob = BOB + webhook + 'discord_name = "Bob\'s news"\n'
+        monitors = 'discord_name = "News"\n' + ADA + webhook + bob
+        self.poll(monitors)
+        self.poster.take()
+        self.client.messages += [new_message(1, "ada"), new_message(2, "bob", user_id="20")]
+        self.poll(monitors)
+        posts = [(p["username"], p["embeds"][0]["description"]) for _, p in self.poster.posts]
+        self.assertEqual(posts, [("News", "ada"), ("Bob's news", "bob")])
 
     def test_failed_email_does_not_repeat_discord_posts(self):
         monitor = ADA + DISCORD.format(f'"{WEBHOOKS}1/a"')

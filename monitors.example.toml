@@ -7,7 +7,7 @@ invites = ["abc123"]
 # Time between checks. A monitor can have its own.
 interval = "3 hours"
 
-# Sender of the Discord posts.
+# Sender of the Discord posts. A monitor can have its own.
 discord_name = "Fluxer Monitor"
 
 # Each [[monitor]] is one search with its own email. The name is the email subject.
