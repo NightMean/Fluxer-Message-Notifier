@@ -137,7 +137,7 @@ class PollTest(unittest.TestCase):
             new_message(5, "", message_snapshots=[{"content": "message"}]),
         ]
         plain, _html = bodies(self.poll(monitor).sent[0])
-        self.assertEqual(plain.count("· open:"), 2)
+        self.assertEqual(plain.count("· Open in Fluxer:"), 2)
         self.assertIn("fake newspaper", plain)
 
     def test_monitors_keep_their_own_progress_when_names_change_or_swap(self):

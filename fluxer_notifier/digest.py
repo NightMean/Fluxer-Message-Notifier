@@ -76,6 +76,13 @@ def message_link(guild_id: str, channel_id: str, message_id: str) -> str:
     return f"{channel_link(guild_id, channel_id)}/{message_id}"
 
 
+def open_link(url: str) -> str:
+    return (
+        f'<a href="{url}" style="color:#5b57e0;font-weight:400;text-decoration:none;'
+        'white-space:nowrap">Open in Fluxer</a>'
+    )
+
+
 def avatar_id(kind: str, user_id: str, image: bytes) -> str:
     """Identify an avatar by its image too: it can differ per server and per webhook message.
 
@@ -175,9 +182,9 @@ def render_reply(
             <div style="background:#f6f5fb;border-left:3px solid #b8b6d9;border-radius:4px;padding:8px 10px">
               <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">
                 <tr>
-                  <td width="16" style="width:16px;padding:0;vertical-align:middle;line-height:16px">{avatar}</td>
-                  <td style="padding:0 0 0 3px;vertical-align:middle;line-height:16px">
-                    <div style="font-size:12px;color:#7a6fd0;line-height:16px;height:16px;white-space:nowrap;overflow:hidden">@{html.escape(name)} &middot; <a href="{url}" style="color:#5b57e0;text-decoration:none">open</a></div>
+                  <td width="16" style="width:16px;padding:0;vertical-align:top;line-height:16px">{avatar}</td>
+                  <td style="padding:0 0 0 3px;vertical-align:top;line-height:16px">
+                    <div style="font-size:12px;color:#8a8998;line-height:16px">Replying to <b style="color:#6b6a7a">@{html.escape(name)}</b> &middot; {open_link(url)}</div>
                   </td>
                 </tr>
               </table>
@@ -306,14 +313,14 @@ def render_card(digest: Digest, post: Post) -> Card:
       <tr>
         <td{' colspan="2"' if reply else ""} style="width:48px;padding:0;vertical-align:top">{avatar_img(avatar_cid, 40)}</td>
         <td style="padding:0;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere">
-          <div style="font-size:15px;font-weight:700;color:#3b2fb3;line-height:1.35;margin:0 0 4px 0">{html.escape(post.author_name)} <span style="font-size:12px;font-weight:400;color:#8a8998">&middot; {html.escape(channel)} &middot; {html.escape(posted)} &middot; <a href="{url}" style="color:#5b57e0;text-decoration:none">open</a></span></div>
+          <div style="font-size:15px;font-weight:700;color:#3b2fb3;line-height:1.35;margin:0 0 4px 0">{html.escape(post.author_name)} <span style="font-size:12px;font-weight:400;color:#8a8998">&middot; {html.escape(channel)} &middot; {html.escape(posted)} &middot; {open_link(url)}</span></div>
           {text_html}
           {images_html}{attachments_html}{embeds_html}
         </td>
       </tr>
     </table>"""
     card_text = (
-        f"{post.author_name} · {channel} · {posted} · open: {url}\n"
+        f"{post.author_name} · {channel} · {posted} · Open in Fluxer: {url}\n"
         f"{reply_text}{text_plain}{attachments_text}{embeds_text}"
     )
     icons = {avatar_cid: post.avatar}
