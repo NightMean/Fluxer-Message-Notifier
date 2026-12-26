@@ -131,7 +131,9 @@ def escape(text: str) -> str:
 
 
 def masked_link(label: str, url: str) -> str:
-    return f"[{escape(label)}]({url.replace('(', '%28').replace(')', '%29')})"
+    # Discord shows a backslash in the text of a link, so brackets that could end it are replaced.
+    label = label.replace("[", "(").replace("]", ")")
+    return f"[{label}]({url.replace('(', '%28').replace(')', '%29')})"
 
 
 def describe(post: Post, names: dict[str, str]) -> str:

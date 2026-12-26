@@ -40,7 +40,7 @@ class EmbedTest(unittest.TestCase):
                 "> line one\n> line two",
                 "**bold** 😄 #✨・news",
                 "[Build](https://x/b)\nok",
-                r"📎 [my\_file \(1\).pdf](https://x/f_%281%29) · 2.0 KB",
+                "📎 [my_file (1).pdf](https://x/f_%281%29) · 2.0 KB",
             ],
         )
         self.assertEqual(embed["image"]["url"], "attachment://image-5.png")
