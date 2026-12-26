@@ -252,7 +252,9 @@ class Notifier:
         since = snowflake_at(time.time() - LOOKBACK_SECONDS)
         items = []
         for monitor in self.watched.monitors:
-            if not entries[monitor.name].get("announce"):
+            # A monitor without emails says in Discord that it has started.
+            wanted = monitor.email and self.watched.start_messages
+            if not (wanted and entries[monitor.name].get("announce")):
                 continue
             searches = monitor.searches()
             for guild_id in self.servers(monitor):
@@ -267,24 +269,23 @@ class Notifier:
                 inexact = len(searches) > 1 or "exclude_contains" in monitor.filters
                 amount = f"up to {count}" if inexact else count
                 items.append((f"{where}: {amount} in the last 7 days", ""))
-        if not items:
-            return
-        self.send_notice(
-            "Fluxer monitor active",
-            Section(
-                "New or changed monitors are active",
-                "This is how many messages match. Earlier ones are not sent, new ones arrive from "
-                "now on.",
-                items,
-                problem=False,
-            ),
-        )
+        if items:
+            self.send_notice(
+                "Fluxer Monitor is running",
+                Section(
+                    "The notifier is running",
+                    "New messages of these monitors arrive from now on. To check your filters, see "
+                    "how many earlier messages match. Those are not sent.",
+                    items,
+                    problem=False,
+                ),
+            )
         for entry in entries.values():
             entry.pop("announce", None)
         self.save()
 
     def greet_webhooks(self) -> None:
-        """Post once to each new webhook, which shows that it works before there are messages."""
+        """Prepare each new webhook, and post once to show that it works."""
         for monitor in self.watched.monitors:
             entry = self.state["monitors"][monitor.name]
             greeted = [c for c in entry.get("greeted", []) if c in monitor.channels]
@@ -296,7 +297,8 @@ class Notifier:
                 except (DiscordError, ValueError) as exc:
                     log(f"no icon for {webhook.channel}: {exc}")  # posts work without it
                 try:
-                    self.post(monitor, webhook, self.greeting(monitor), {})
+                    if self.watched.start_messages:
+                        self.post(monitor, webhook, self.greeting(monitor), {})
                     greeted.append(webhook.channel)
                 except DiscordError as exc:
                     self.failed(exc, webhook_name(monitor, webhook))

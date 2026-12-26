@@ -10,6 +10,9 @@ interval = "3 hours"
 # Sender of the Discord posts. A monitor can have its own.
 discord_name = "Fluxer Monitor"
 
+# Say by email and in Discord that a new or changed monitor is running.
+start_messages = true
+
 # Email the default recipient when something fails. The container log has the failures too.
 failure_emails = true
 outage_email_after = "3 hours"     # shorter outages are only logged

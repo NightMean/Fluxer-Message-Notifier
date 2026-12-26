@@ -21,6 +21,7 @@ FILE_OPTIONS = {
     "invites",
     "interval",
     "discord_name",
+    "start_messages",
     "failure_emails",
     "outage_email_after",
     "failure_email_every",
@@ -203,6 +204,7 @@ class MonitorFile:
     invites: tuple[str, ...]
     interval: int = 0  # for monitors without their own; 0: POLL_INTERVAL_SECONDS
     discord_name: str = FROM_NAME  # for monitors without their own
+    start_messages: bool = True  # say by email and in Discord that a monitor has started
 
     @property
     def names(self) -> set[str]:
@@ -353,9 +355,12 @@ def load_monitors(path: str) -> MonitorFile:
     except ValueError as exc:
         problems.append(f"invites: {exc}")
         invites = []
+    start_messages = data.get("start_messages", True)
+    if not isinstance(start_messages, bool):
+        problems.append("start_messages: expected true or false")
     read_failure_emails(data, problems)
     default_interval = read_interval(data, problems)
     discord_name = read_username(data, problems) or FROM_NAME
     if problems:
         raise ConfigError(f"invalid monitors file {path}:", problems)
-    return MonitorFile(tuple(monitors), tuple(invites), default_interval, discord_name)
+    return MonitorFile(tuple(monitors), tuple(invites), default_interval, discord_name, start_messages)

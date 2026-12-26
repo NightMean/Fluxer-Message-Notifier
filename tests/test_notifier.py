@@ -64,7 +64,7 @@ class PollTest(unittest.TestCase):
 
     def test_first_poll_announces_and_later_polls_email_each_message_once(self):
         first = self.poll()
-        self.assertEqual(first.subjects, ["Fluxer monitor active"])
+        self.assertEqual(first.subjects, ["Fluxer Monitor is running"])
         self.assertIn("in Ada's Workshop: 1 in the last 7 days", bodies(first.sent[0])[0])
 
         self.client.messages += [
@@ -79,6 +79,19 @@ class PollTest(unittest.TestCase):
         self.client.messages.append(new_message(2, "indexed late"))
         self.assertEqual(self.poll().subjects, ["Workshop | New messages from Ada (1)"])
         self.assertEqual(self.poll().subjects, [])
+
+    def test_start_messages_follow_the_monitor_and_can_be_turned_off(self):
+        discord_only = ADA + "email = false\n" + DISCORD.format(f'"{WEBHOOKS}1/a"')
+        self.assertEqual(self.poll(discord_only).subjects, [])
+        self.assertIn("arrive here from now on", self.poster.take()[0][1][0])
+
+        self.state = {"token": "t"}
+        both = "start_messages = false\n" + ADA + DISCORD.format(f'"{WEBHOOKS}1/a"')
+        self.assertEqual(self.poll(both).subjects, [])
+        self.client.messages.append(new_message(1))
+        self.assertEqual(self.poll(both).subjects, ["Workshop | New messages from Ada (1)"])
+        self.assertEqual(self.poster.take(), [("1", ["hello"])])
+        self.assertEqual(self.poll(ADA).subjects, [])
 
     def test_monitors_are_independent(self):
         both = ADA + BOB + '[[monitor]]\nname = "Everyone"\ncontains = ["hello", "hell"]\n'
@@ -113,7 +126,7 @@ class PollTest(unittest.TestCase):
         edited = ADA.replace('["10"]', '["10", "20"]')
         self.assertEqual(
             self.poll(edited).subjects,
-            ["Fluxer monitor active", "Workshop | New messages from Ada (2)"],
+            ["Fluxer Monitor is running", "Workshop | New messages from Ada (2)"],
         )
 
     def test_renamed_monitor_keeps_its_progress(self):

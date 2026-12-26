@@ -61,6 +61,7 @@ class MonitorFileTest(unittest.TestCase):
                 interval = 3
                 discord_name = "My Discord bot"
                 failure_emails = "no"
+                start_messages = 1
                 outage_email_after = "now"
 
                 [[monitor]]
@@ -89,6 +90,7 @@ class MonitorFileTest(unittest.TestCase):
             '- interval: expected "5 minutes" to "6 days"',
             "- discord_name: expected at most 80 characters",
             "- failure_emails: expected true or false",
+            "- start_messages: expected true or false",
             "- outage_email_after: expected",
             "monitor 'A': interval: expected",
             "servers: is empty",
