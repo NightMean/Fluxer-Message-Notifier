@@ -163,6 +163,12 @@ class TextTest(unittest.TestCase):
         self.assertIn('<a href="https://example.com/a?b=1&amp;c=2"', out)
         self.assertIn("&lt;b&gt;", out)
 
+    def test_code_stays_as_typed(self):
+        text = "`a::key::b` :key: ```\n<@42> :key: `x` ``` <@42>"
+        self.assertEqual(
+            render_plain(text, {"42": "eve"}), "`a::key::b` 🔑 ```\n<@42> :key: `x` ``` @eve"
+        )
+
     def test_sentence_punctuation_is_not_part_of_a_link(self):
         for text, url in (
             ("(see https://example.com/a).", "https://example.com/a"),

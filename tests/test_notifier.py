@@ -118,14 +118,24 @@ class PollTest(unittest.TestCase):
         renamed = ADA.replace("Workshop |", "W |")
         self.assertEqual(self.poll(renamed).subjects, ["W | New messages from Ada (1)"])
 
-    def test_renamed_monitors_with_the_same_filters_keep_their_own_progress(self):
+    def test_monitors_keep_their_own_progress_when_names_change_or_swap(self):
         self.client.joined["7"] = "Other"
-        monitors = ADA.replace("Workshop", "B") + ADA.replace("Workshop", "A").replace('"1"', '"7"')
-        self.poll(monitors)
-        self.client.messages += [new_message(1), new_message(2, guild="7")]
-        renamed = monitors.replace("New messages", "News")
-        self.state["monitors"] = dict(sorted(self.state["monitors"].items()))  # as on disk
-        self.assertEqual(self.poll(renamed).subjects, ["B | News from Ada (1)", "A | News from Ada (1)"])
+        block = '[[monitor]]\nname = "{}"\nusers = ["{}"]\nservers = ["{}"]\n'
+        for user in ("10", "20"):  # the second monitor has the same or another filter
+            for names in (("B2", "A2"), ("A", "B"), ("A", "C"), ("C", "B")):
+                with self.subTest(user=user, names=names):
+                    self.state = {"token": "t"}
+                    self.client.messages = [new_message(1), new_message(2, user_id=user, guild="7")]
+                    self.poll(block.format("B", "10", "1") + block.format("A", user, "7"))
+                    self.client.messages += [
+                        new_message(3),
+                        new_message(4, user_id=user, guild="7"),
+                    ]
+                    self.state["monitors"] = dict(sorted(self.state["monitors"].items()))  # as on disk
+                    mailer = self.poll(
+                        block.format(names[0], "10", "1") + block.format(names[1], user, "7")
+                    )
+                    self.assertEqual(mailer.subjects, [f"{name} (1)" for name in names])
 
     def test_images_beyond_the_memory_budget_are_linked(self):
         self.poll()

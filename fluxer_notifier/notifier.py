@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import smtplib
 import time
 from collections.abc import Callable
@@ -137,11 +138,16 @@ class Notifier:
         no old messages arrive.
         """
         stored = self.state.get("monitors") or {}
-        names = {monitor.name for monitor in self.watched.monitors}
+        # Entries that belong to a monitor which did not change.
+        taken = {
+            monitor.name
+            for monitor in self.watched.monitors
+            if monitor.name in stored and self.likeness(monitor, stored[monitor.name]) == 1
+        }
         now = time.time()
         synced = {}
         for monitor in self.watched.monitors:
-            entry = stored.get(monitor.name) or self.renamed_entry(monitor, stored, names)
+            entry = self.stored_entry(monitor, stored, taken)
             servers = entry["servers"]
             if not same_filters(entry["filters"], monitor.filters):
                 for progress in servers.values():
@@ -158,24 +164,33 @@ class Notifier:
             synced[monitor.name] = entry
         self.state["monitors"] = synced
 
-    def renamed_entry(self, monitor: Monitor, stored: dict, names: set[str]) -> dict:
-        """The progress of a monitor that only changed its name, else an empty one."""
-        servers = set(self.servers(monitor))
+    def likeness(self, monitor: Monitor, entry: dict) -> float:
+        """1 when an entry was made for the same search, 0 when it does not fit at all."""
+        if not same_filters(entry["filters"], monitor.filters):
+            return 0
+        servers, known = set(self.servers(monitor)), entry["servers"].keys()
+        return len(known & servers) / (len(known | servers) or 1)
 
-        def likeness(name: str) -> float:
-            """Monitors can differ only in their servers, so take the closest one."""
-            known = stored[name]["servers"].keys()
-            return len(known & servers) / (len(known | servers) or 1)
+    def stored_entry(self, monitor: Monitor, stored: dict, taken: set[str]) -> dict:
+        """The progress to continue from, else an empty entry.
 
-        candidates = [
-            name
-            for name, entry in stored.items()
-            if name not in names and same_filters(entry["filters"], monitor.filters)
-        ]
-        best = max(candidates, key=likeness, default=None)
-        if best is not None and likeness(best) > 0:
-            return stored.pop(best)
-        return {"filters": monitor.filters, "servers": {}, "notified_ids": []}
+        Names can be changed or swapped, so an entry for the same search wins over the entry
+        with the same name.
+        """
+        own = stored.get(monitor.name)
+        if own and self.likeness(monitor, own) == 1:
+            return copy.deepcopy(own)
+        fits = {name: self.likeness(monitor, stored[name]) for name in stored if name not in taken}
+        if own:
+            fits = {name: fit for name, fit in fits.items() if fit == 1}
+        else:
+            # A close match counts as renamed when its old name is gone.
+            fits = {n: fit for n, fit in fits.items() if fit == 1 or n not in self.watched.names}
+        best = max(fits, key=fits.get, default=None)
+        if best is not None and fits[best]:
+            taken.add(best)
+            return copy.deepcopy(stored[best])
+        return copy.deepcopy(own) or {"filters": monitor.filters, "servers": {}, "notified_ids": []}
 
     def announce_monitors(self) -> None:
         """Confirm new and changed monitors once, with what they would have matched."""

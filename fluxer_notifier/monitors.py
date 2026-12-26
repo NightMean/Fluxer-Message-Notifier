@@ -46,7 +46,7 @@ def one_of(**choices: str) -> Callable[[object], str]:
     """Accept the names of ``choices`` and convert them to the API's values."""
 
     def convert(value: object) -> str:
-        name = value.strip().lower() if isinstance(value, str) else value
+        name = value.strip().lower() if isinstance(value, str) else None
         if name not in choices:
             raise ValueError(f"expected one of {', '.join(choices)}, received {value!r}")
         return choices[name]
@@ -137,6 +137,10 @@ class Monitor:
 class MonitorFile:
     monitors: tuple[Monitor, ...]
     invites: tuple[str, ...]
+
+    @property
+    def names(self) -> set[str]:
+        return {monitor.name for monitor in self.monitors}
 
 
 def read_list(table: dict, name: str, convert: Callable[[object], str]) -> list[str]:

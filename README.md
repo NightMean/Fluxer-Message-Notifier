@@ -103,6 +103,7 @@ When you change the file:
 - **New monitor, or new server in one:** it starts with messages posted from now on.
 - **Changed filters:** they apply to messages posted since the last check.
 - **New name:** the monitor continues where it was, unless you change its filters at the same time.
+  Two monitors can also swap names.
 
 After a new monitor or changed filters you get one "Fluxer monitor active" email. It shows how many
 messages of the last 7 days match, so you can see whether the filters do what you want.

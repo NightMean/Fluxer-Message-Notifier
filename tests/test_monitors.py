@@ -39,6 +39,7 @@ class MonitorFileTest(unittest.TestCase):
                 user = ["10"]
                 users = ["ada"]
                 has = ["picture"]
+                exclude_has = [["image"]]
                 mentions = []
                 servers = []
                 channels = ["5"]
@@ -52,7 +53,8 @@ class MonitorFileTest(unittest.TestCase):
         for expected in (
             "unknown setting 'user'",
             "users: expected a numeric ID, received 'ada'",
-            "expected one of image, video",
+            "has: expected one of image, video",
+            "exclude_has: expected one of",
             "mentions: is empty",
             "servers: is empty",
             "channels needs exactly one entry in servers",

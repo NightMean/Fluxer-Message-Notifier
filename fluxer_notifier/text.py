@@ -6,6 +6,7 @@ import html
 import json
 import os
 import re
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -15,6 +16,7 @@ EMOJI_RE = re.compile(r"(?<![\w<]):([A-Za-z0-9_+\-]{1,50}):(?![\w])")
 URL_RE = re.compile(r"(https?://[^\s<>\"|`“”]+)")
 CUSTOM_EMOJI_RE = re.compile(r"<a?(:\w+:)\d+>")
 MENTION_RE = re.compile(r"<(@!?|#)(\d+)>")
+CODE_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
 
 
 @lru_cache(maxsize=1)
@@ -76,20 +78,34 @@ def link(url: str, label: str | None = None) -> str:
     return f'<a href="{html.escape(url)}" style="color:#5b57e0">{html.escape(label or url)}</a>'
 
 
+def convert(text: str, names: dict[str, str]) -> Iterator[tuple[str, str]]:
+    """Resolve mentions and emoji outside code. Yields each text with the URL before it."""
+    position = 0
+    for code in [*CODE_RE.finditer(text), None]:
+        prose = text[position : code.start() if code else None]
+        yield from _split_urls(resolve_mentions(prose, names), replace_emojis)
+        if code:
+            yield from _split_urls(code.group(), str)
+            position = code.end()
+
+
+def _split_urls(text: str, convert_text: Callable[[str], str]) -> Iterator[tuple[str, str]]:
+    first, *rest = URL_RE.split(text)
+    yield "", convert_text(first)
+    for match, following in zip(rest[::2], rest[1::2], strict=True):
+        url, tail = split_url(match)
+        yield url, tail + convert_text(following)
+
+
 def render_html(text: str, names: dict[str, str]) -> str:
-    """Resolve mentions, escape, link URLs and convert emoji shortcodes."""
-    rendered = []
-    for index, part in enumerate(URL_RE.split(resolve_mentions(text, names))):
-        if index % 2:
-            url, part = split_url(part)
-            rendered.append(link(url))
-        rendered.append(html.escape(replace_emojis(part)))
-    return "".join(rendered)
+    """Convert, escape and link URLs."""
+    return "".join(
+        (link(url) if url else "") + html.escape(part) for url, part in convert(text, names)
+    )
 
 
 def render_plain(text: str, names: dict[str, str]) -> str:
-    parts = URL_RE.split(resolve_mentions(text, names))
-    return "".join(part if index % 2 else replace_emojis(part) for index, part in enumerate(parts))
+    return "".join(url + part for url, part in convert(text, names))
 
 
 def format_time(iso_ts: str, tz: ZoneInfo) -> str:
