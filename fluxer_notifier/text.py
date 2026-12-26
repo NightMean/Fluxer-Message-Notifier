@@ -12,7 +12,7 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 EMOJI_FILE = os.path.join(os.path.dirname(__file__), "assets", "emoji_map.json")
-EMOJI_RE = re.compile(r"(?<![\w<]):([A-Za-z0-9_+\-]{1,50}):(?![\w])")
+EMOJI_RE = re.compile(r"(?<![\w<]):([\w+\-]{1,50}):(?![\w])")
 URL_RE = re.compile(r"(https?://[^\s<>\"|`“”]+)")
 CUSTOM_EMOJI_RE = re.compile(r"<a?(:\w+:)\d+>")
 MENTION_RE = re.compile(r"<(@!?|#)(\d+)>")
