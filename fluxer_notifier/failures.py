@@ -7,7 +7,7 @@ import smtplib
 import traceback
 
 from .config import ConfigError
-from .errors import ApiError, Failure, MessagesRefused, is_transient
+from .errors import ApiError, DiscordError, Failure, MessagesRefused, is_transient
 from .layout import Section
 from .log import log
 from .state import StateError
@@ -21,12 +21,14 @@ def kind_of(failure: Failure) -> str:
         return "config"
     if isinstance(error, StateError):
         return "state"
+    if isinstance(error, DiscordError):
+        return "discord_outage" if is_transient(error) else "discord"
     if is_transient(error):
         if not isinstance(error, ApiError):
             return "mail"
         return "index" if error.code == "INDEXING" else "outage"
     if isinstance(error, MessagesRefused):
-        return "refused"
+        return "email_refused" if error.channel == "email" else "discord_refused"
     if isinstance(error, smtplib.SMTPException):
         return "delivery"
     if failure.invite:
@@ -43,7 +45,7 @@ def keys_of(failure: Failure) -> list[str]:
     """What identifies a failure, so that the same one is not emailed again too soon."""
     kind = kind_of(failure)
     if isinstance(failure.error, MessagesRefused):
-        return [f"{kind} {url}" for url in failure.error.urls]
+        return [f"{failure.error.channel} {url}" for url in failure.error.urls]
     # One outage affects many monitors. It is still one thing to report.
     return [kind if is_transient(failure.error) else f"{kind} {failure.where}".strip()]
 
@@ -74,7 +76,7 @@ def duration(seconds: float) -> str:
 
 def _section(kind: str, failures: list[Failure], lasting: str) -> Section:
     error = failures[0].error
-    places = [(failure.where, "") for failure in failures if failure.where]
+    places = [(where, "") for where in dict.fromkeys(f.where for f in failures) if where]
     # Without an HTTP answer, the body says what went wrong.
     answer = getattr(error, "status", None) == 0 and error.body or error
     waiting = f"The notifier keeps trying, so you do not need to do anything. {SAFE_FOR}"
@@ -126,13 +128,19 @@ def _section(kind: str, failures: list[Failure], lasting: str) -> Section:
                 [(f"{failure.where}: {failure.error}", "") for failure in failures],
                 "Put a new invite in monitors.toml, or remove the old one.",
             )
-        case "refused":
+        case "email_refused" | "discord_refused":
             urls = [url for failure in failures for url in failure.error.urls]
             one = len(urls) == 1
+            count = "One message" if one else f"{len(urls)} messages"
+            them = "it" if one else "them"
+            title = f"{count} could not be emailed"
+            text = f"The mail server refuses {them}, often because of a blocked link."
+            if kind == "discord_refused":
+                title = f"{count} could not be posted to Discord"
+                text = f"Discord refuses {them}."
             return Section(
-                f"{'One message' if one else f'{len(urls)} messages'} could not be emailed",
-                f"The mail server refuses {'it' if one else 'them'}, often because of a blocked "
-                "link. All other messages are sent as usual.",
+                title,
+                f"{text} All other messages are sent as usual.",
                 [("Open the message in Fluxer", url) for url in urls],
                 details=f"Reason: {error}",
             )
@@ -144,6 +152,17 @@ def _section(kind: str, failures: list[Failure], lasting: str) -> Section:
                 places,
                 "Check email_to in monitors.toml and the limits of your mail account.",
             )
+        case "discord":
+            return Section(
+                "Discord does not accept the webhook of a monitor",
+                f"Its messages cannot be posted there. Nothing else is affected. {SAFE_FOR}",
+                [(f"{failure.where}: {failure.error}", "") for failure in failures],
+                "Check in Discord, in the channel's settings under Integrations, that the webhook "
+                "exists. Then copy its address to discord_webhooks in monitors.toml.",
+            )
+        case "discord_outage":
+            title = f"Discord has been unreachable for {lasting}"
+            return Section(title, waiting, [*places, (f"Last answer: {answer}", "")])
         case "outage":
             title = f"Fluxer has been unreachable for {lasting}"
             return Section(title, waiting, [*places, (f"Last answer: {answer}", "")])

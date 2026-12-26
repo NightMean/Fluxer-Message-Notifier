@@ -1,4 +1,4 @@
-"""One poll: run every monitor's search and email what is new."""
+"""One poll: run every monitor's search and send what is new."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from collections.abc import Callable
 from .config import Config
 from .digest import (
     MAX_IMAGE_BYTES,
+    Card,
     Digest,
     Post,
     compose_digest,
@@ -18,7 +19,16 @@ from .digest import (
     split_cards,
     written_text,
 )
-from .errors import ApiError, Failure, MessagesRefused, PollFailed, is_transient
+from .discord import (
+    DiscordCard,
+    DiscordPoster,
+    Webhook,
+    compose_greeting,
+    compose_posts,
+    render_discord,
+    split_discord,
+)
+from .errors import ApiError, DiscordError, Failure, MessagesRefused, PollFailed, is_transient
 from .failures import log_failure
 from .fluxer import FORWARD, MAX_DOWNLOAD_BYTES, FluxerClient, snowflake_at
 from .images import AvatarLoader, load_attachment_image
@@ -48,6 +58,11 @@ def _ordered(filters: dict) -> dict:
     return {k: sorted(v) if isinstance(v, list) else v for k, v in filters.items()}
 
 
+def webhook_name(monitor: Monitor, webhook: Webhook) -> str:
+    """Name a webhook in reports. Its address starts with this id."""
+    return f"{monitor.name}, webhook {webhook.id}"
+
+
 class Notifier:
     def __init__(
         self,
@@ -56,21 +71,24 @@ class Notifier:
         state: dict,
         mailer: SmtpMailer,
         save: Callable[[], None],
+        poster: DiscordPoster | None = None,
     ):
         self.config = config
         self.watched = watched
         self.state = state
         self.mailer = mailer
         self.save = save
+        self.poster = poster or DiscordPoster()
         self.client = FluxerClient.discover(state)
         self.avatars = AvatarLoader(self.client)
         self.members: dict[tuple[str, str], dict | None] = {}
         self.guild_names: dict[str, str] = {}  # every joined server
         self.failures: list[Failure] = []
+        self.sent: set[tuple[str, str]] = set()  # monitor and message id
         self.synced = False  # whether the state matches the monitors file
 
     def poll(self, *, only_due: bool = False) -> None:
-        """Email new messages. A failing monitor or server does not hold back the others."""
+        """Send new messages. A failing monitor or server does not hold back the others."""
         self.save()  # fail before registering an account that could not be stored
         try:
             open_session(self.client, self.state, self.config.token)
@@ -83,15 +101,15 @@ class Notifier:
         self.sync_monitors()
         self.save()
         self.announce_monitors()
+        self.greet_webhooks()
 
-        total = 0
         monitors = [m for m in self.watched.monitors if not only_due or self.is_due(m)]
         for monitor in monitors:
             try:
-                total += self.run(monitor)
+                self.run(monitor)
             except Exception as exc:  # noqa: BLE001 - raised below, after the other monitors
                 self.failed(exc, monitor.name)
-        result = f"emailed {total} message(s)" if total else "no new messages"
+        result = f"sent {len(self.sent)} message(s)" if self.sent else "no new messages"
         log(f"checked {len(monitors)} of {len(self.watched.monitors)} monitor(s): {result}")
         if self.failures:
             raise PollFailed(self.failures)
@@ -252,8 +270,8 @@ class Notifier:
             "Fluxer monitor active",
             Section(
                 "New or changed monitors are active",
-                "This is how many messages match. Earlier ones are not emailed, new ones arrive as "
-                "digest emails.",
+                "This is how many messages match. Earlier ones are not sent, new ones arrive from "
+                "now on.",
                 items,
                 problem=False,
             ),
@@ -262,8 +280,25 @@ class Notifier:
             entry.pop("announce", None)
         self.save()
 
-    def run(self, monitor: Monitor) -> int:
-        """Search a monitor's servers and email new messages. Returns how many."""
+    def greet_webhooks(self) -> None:
+        """Post once to each new webhook, which shows that it works before there are messages."""
+        for monitor in self.watched.monitors:
+            entry = self.state["monitors"][monitor.name]
+            greeted = [c for c in entry.get("greeted", []) if c in monitor.channels]
+            for webhook in monitor.webhooks:
+                if webhook.channel in greeted:
+                    continue
+                try:
+                    self.poster.post(webhook, compose_greeting(monitor.name), {})
+                    greeted.append(webhook.channel)
+                except DiscordError as exc:
+                    self.failed(exc, webhook_name(monitor, webhook))
+            if greeted != entry.get("greeted", []):
+                entry["greeted"] = greeted
+                self.save()
+
+    def run(self, monitor: Monitor) -> None:
+        """Search a monitor's servers and send new messages."""
         if not (monitor.servers or self.guild_names):
             raise ApiError(404, "NO_SERVER", "The account has not joined any server.")
         entry = self.state["monitors"][monitor.name]
@@ -284,13 +319,13 @@ class Notifier:
             fresh += [(guild_id, m) for m in messages if m["id"] not in notified]
         if fresh:
             fresh.sort(key=lambda item: int(item[1]["id"]), reverse=True)
-            self.send_digests(monitor, fresh)
+            if not self.deliver(monitor, fresh):
+                return  # the monitor stays due
         for guild_id, full in searched.items():
             entry["servers"][guild_id]["checked"] = checked
             if full:
                 entry["servers"][guild_id]["full_search"] = checked
         self.save()
-        return len(fresh)
 
     def search(self, monitor: Monitor, guild_id: str, entry: dict, full: bool) -> list[dict]:
         if guild_id not in self.guild_names:
@@ -306,8 +341,11 @@ class Notifier:
             self.state.setdefault("channel_names", {}).update(channel_names)
         return [m for m in found.values() if not monitor.excludes(written_text(m))]
 
-    def send_digests(self, monitor: Monitor, messages: list[tuple[str, dict]]) -> None:
-        """Email messages, given with their server's id, in as few emails as fit."""
+    def deliver(self, monitor: Monitor, messages: list[tuple[str, dict]]) -> bool:
+        """Send messages, given with their server's id, to each channel that lacks them.
+
+        A failing channel does not hold back the others. Returns whether all succeeded.
+        """
         servers = self.servers(monitor)
         digest = Digest(
             title=monitor.name,
@@ -316,38 +354,106 @@ class Notifier:
             channel_names=self.state["channel_names"],
             timezone=self.config.timezone,
         )
-        cards = []
+        posts = []
         budget = MAX_DIGEST_IMAGE_BYTES
         for guild_id, message in messages:
             images = self.load_images(message, min(budget, MAX_IMAGE_BYTES))
             budget -= sum(map(len, images.values()))
-            cards.append(render_card(digest, self.build_post(guild_id, message, images)))
-        groups = split_cards(cards)
+            posts.append(self.build_post(guild_id, message, images))
+
+        entry = self.state["monitors"][monitor.name]
+        partly_sent = entry.setdefault("partly_sent", {})
+
+        def missing(channel: str) -> list[Post]:
+            return [p for p in posts if channel not in partly_sent.get(p.message["id"], [])]
+
+        succeeded = True
+        if monitor.email:
+            try:
+                self.send_digests(monitor, digest, missing("email"))
+            except Exception as exc:  # noqa: BLE001 - reported after the poll
+                self.failed(exc, monitor.name)
+                succeeded = False
+        for webhook in monitor.webhooks:
+            if webhook.channel not in entry.get("greeted", []):
+                succeeded = False  # the webhook does not work, which is already reported
+                continue
+            try:
+                self.send_to_discord(monitor, webhook, digest, missing(webhook.channel))
+            except Exception as exc:  # noqa: BLE001 - reported after the poll
+                self.failed(exc, webhook_name(monitor, webhook))
+                succeeded = False
+        self.mark_sent(monitor, "", [])  # a channel may have been removed since the last check
+        return succeeded
+
+    def send_digests(self, monitor: Monitor, digest: Digest, posts: list[Post]) -> None:
+        """Email messages in as few emails as fit."""
+
+        def send(cards: list[Card], part: int, parts: int) -> None:
+            self.mailer.send(compose_digest(self.mailer, digest, cards, part, parts))
+
+        def refusal(exc: Exception) -> str:
+            if not isinstance(exc, smtplib.SMTPDataError | smtplib.SMTPSenderRefused):
+                return ""
+            answer = exc.smtp_error
+            answer = answer.decode("utf-8", "replace") if isinstance(answer, bytes) else answer
+            return f"{exc.smtp_code} {answer}"
+
+        groups = split_cards([render_card(digest, post) for post in posts])
+        self.send_groups(monitor, "email", groups, send, refusal)
+
+    def send_to_discord(
+        self, monitor: Monitor, webhook: Webhook, digest: Digest, posts: list[Post]
+    ) -> None:
+        """Post messages, oldest first as in any chat, with as many in one post as fit."""
+
+        def send(cards: list[DiscordCard], _part: int, _parts: int) -> None:
+            for payload, files in compose_posts(digest.title, cards):
+                self.poster.post(webhook, payload, files)
+
+        def refusal(exc: Exception) -> str:
+            refused = isinstance(exc, DiscordError) and exc.status in (400, 413)
+            return str(exc) if refused else ""
+
+        groups = split_discord([render_discord(digest, post) for post in reversed(posts)])
+        self.send_groups(monitor, webhook.channel, groups, send, refusal)
+
+    def send_groups(
+        self,
+        monitor: Monitor,
+        channel: str,
+        groups: list[list[Card]] | list[list[DiscordCard]],
+        send: Callable[[list, int, int], None],
+        refusal: Callable[[Exception], str],
+    ) -> None:
+        """Send each group. ``refusal`` gives the reason if an error is about the content."""
         pending = list(enumerate(groups, start=1))
         refusals = 0
         refused = []
         while pending:
             part, group = pending.pop(0)
             try:
-                self.mailer.send(compose_digest(self.mailer, digest, group, part, len(groups)))
-            except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused) as exc:
+                send(group, part, len(groups))
+            except Exception as exc:
+                answer = refusal(exc)
                 refusals += 1
-                if is_transient(exc) or refusals == MAX_REFUSALS:
+                if not answer or is_transient(exc) or refusals == MAX_REFUSALS:
                     raise
-                answer = exc.smtp_error
-                answer = answer.decode("utf-8", "replace") if isinstance(answer, bytes) else answer
-                reason = f"{exc.smtp_code} {answer}"
-                # Halve the email until only the message that the server objects to is left.
-                log(f"the mail server refused {len(group)} message(s) for {monitor.name!r}: {exc}")
+                reason = answer
+                # Halve the group until only the message that is objected to is left.
+                log(f"{channel} refused {len(group)} message(s) for {monitor.name!r}: {exc}")
                 if len(group) == 1:
                     refused.append(group[0].url)
                 half = len(group) // 2
                 pending[:0] = [(part, cards) for cards in (group[:half], group[half:]) if half]
                 continue
-            self.mark_notified(monitor, [card.message_id for card in group])
-            log(f"emailed {len(group)} message(s) for {monitor.name!r}, part {part}/{len(groups)}")
+            self.mark_sent(monitor, channel, [card.message_id for card in group])
+            log(
+                f"sent {len(group)} message(s) for {monitor.name!r} to {channel}, "
+                f"part {part}/{len(groups)}"
+            )
         if refused:
-            raise MessagesRefused(refused, reason)
+            raise MessagesRefused(channel, refused, reason)
 
     def build_post(self, guild_id: str, message: dict, images: dict[str, bytes]) -> Post:
         author = message["author"]
@@ -392,10 +498,23 @@ class Notifier:
                 budget -= len(data)
         return images
 
-    def mark_notified(self, monitor: Monitor, message_ids: list[str]) -> None:
-        """Remember reported ids for as long as the search window can return them."""
+    def mark_sent(self, monitor: Monitor, channel: str, message_ids: list[str]) -> None:
+        """Remember what a channel got, for as long as the search window can return it.
+
+        A message is done when every channel of the monitor has it.
+        """
         entry = self.state["monitors"][monitor.name]
+        self.sent |= {(monitor.name, message_id) for message_id in message_ids}
+        sent = {key: set(channels) for key, channels in entry["partly_sent"].items()}
+        for message_id in message_ids:
+            sent.setdefault(message_id, set()).add(channel)
+        done = {key for key, channels in sent.items() if channels >= monitor.channels}
         oldest = snowflake_at(time.time() - LOOKBACK_SECONDS - 24 * 3600)
-        notified = set(entry["notified_ids"]) | set(message_ids)
+        entry["partly_sent"] = {
+            key: sorted(channels)
+            for key, channels in sent.items()
+            if key not in done and int(key) >= oldest
+        }
+        notified = done | set(entry["notified_ids"])
         entry["notified_ids"] = sorted((i for i in notified if int(i) >= oldest), key=int)
         self.save()

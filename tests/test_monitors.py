@@ -33,6 +33,28 @@ class MonitorFileTest(unittest.TestCase):
             self.assertIs(search["pinned"], True)
             self.assertNotIn("", search)  # exclude_contains is not for the API
 
+    def test_one_monitor_has_several_recipients_and_webhooks(self):
+        monitor = make_monitors("""
+            [[monitor]]
+            name = "News"
+            email_to = ["a@example.com", "Bob <b@example.com>"]
+            discord_webhooks = [
+                "https://discord.com/api/webhooks/1/a-B_c",
+                "https://ptb.discordapp.com/api/v9/webhooks/2/d?thread_id=3",
+            ]
+        """).monitors[0]
+        self.assertEqual(monitor.email_to, "a@example.com, Bob <b@example.com>")
+        self.assertEqual(monitor.channels, {"email", "discord:1", "discord:2/3"})
+
+    def test_mistyped_webhook_is_not_repeated_because_it_is_secret(self):
+        with self.assertRaisesRegex(ConfigError, "discord_webhooks: expected an address") as caught:
+            make_monitors("""
+                [[monitor]]
+                name = "News"
+                discord_webhooks = "https://discord.com/api/webhook/1/secret"
+            """)
+        self.assertNotIn("secret", str(caught.exception))
+
     def test_mistakes_are_reported_together_instead_of_widening_the_search(self):
         with self.assertRaises(ConfigError) as caught:
             make_monitors("""

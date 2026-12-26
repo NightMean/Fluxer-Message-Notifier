@@ -105,6 +105,24 @@ class FakeMailer:
         return [msg["Subject"] for msg in self.sent]
 
 
+class FakePoster:
+    """Records Discord posts. ``failing`` has errors by webhook id."""
+
+    def __init__(self):
+        self.posts = []
+        self.failing = {}
+
+    def post(self, webhook, payload, files):
+        if webhook.id in self.failing:
+            raise self.failing[webhook.id]
+        self.posts.append((webhook.id, payload))
+
+    def take(self):
+        """Webhook id and embed texts of each post since the last call."""
+        posts, self.posts = self.posts, []
+        return [(key, [e.get("description") for e in p["embeds"]]) for key, p in posts]
+
+
 class FakeClient:
     """In-memory Fluxer. ``messages`` are in server 1 unless they have a ``guild``."""
 

@@ -20,5 +20,7 @@ contains = ["release", "new version"]    # any of these words or phrases
 has = ["image", "video"]                 # and an image or a video
 exclude_contains = ["rumor"]             # but none of these
 exclude_author_types = ["bot"]
-email_to = "someone.else@example.com"    # instead of the default recipient
+email_to = ["someone.else@example.com", "another@example.com"]    # instead of the default recipient
+# Also post to Discord channels. Keep these addresses secret. Add "email = false" for Discord only.
+# discord_webhooks = ["https://discord.com/api/webhooks/123/abc"]
 # No users: messages from anyone. No servers: every server the account has joined.

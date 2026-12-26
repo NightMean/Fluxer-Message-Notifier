@@ -6,13 +6,14 @@ from unittest import mock
 
 from fluxer_notifier import __main__ as cli
 from fluxer_notifier import notifier, session
-from fluxer_notifier.errors import Failure, MessagesRefused, PollFailed
+from fluxer_notifier.errors import DiscordError, Failure, MessagesRefused, PollFailed
 from fluxer_notifier.fluxer import ApiError, FluxerClient, snowflake_at
 from fluxer_notifier.notifier import Notifier
 from fluxer_notifier.state import save_state
 from tests.helpers import (
     FakeClient,
     FakeMailer,
+    FakePoster,
     bodies,
     make_config,
     make_message,
@@ -32,6 +33,8 @@ name = "Bob"
 users = ["20"]
 email_to = "bob-fan@example.com"
 """
+WEBHOOKS = "https://discord.com/api/webhooks/"
+DISCORD = "discord_webhooks = [{}]\n"
 
 
 def new_message(number, content="hello", user_id="10", **extra):
@@ -46,11 +49,12 @@ class PollTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.state = {"token": "t"}
+        self.poster = FakePoster()
 
     def poll(self, monitors=ADA, *, fails_with=None):
         config = make_config()
         mailer = FakeMailer(config)
-        notifier = Notifier(config, make_monitors(monitors), self.state, mailer, lambda: None)
+        notifier = Notifier(config, make_monitors(monitors), self.state, mailer, lambda: None, self.poster)
         if fails_with:
             with self.assertRaisesRegex(Exception, fails_with):
                 notifier.poll()
@@ -221,6 +225,53 @@ class PollTest(unittest.TestCase):
             self.poll(fails_with="blocked content")
         self.assertEqual(self.poll().subjects, ["Workshop | New messages from Ada (1)"])
 
+    def test_every_webhook_and_the_email_get_each_message_once(self):
+        monitor = ADA + DISCORD.format('"{0}1/a", "{0}2/b"'.format(WEBHOOKS))
+        self.poll()
+        self.client.messages.append(new_message(1, "before Discord"))
+        self.poll()
+        self.poll(monitor)
+        greeting = ["New messages of **Workshop \\| New messages from Ada** arrive here from now on."]
+        self.assertEqual(self.poster.take(), [("1", greeting), ("2", greeting)])
+
+        self.client.messages += [new_message(2, "first"), new_message(3, "second")]
+        self.poster.failing["1"] = DiscordError(500, "")
+        self.assertEqual(len(self.poll(monitor, fails_with="webhook 1").sent), 1)
+        self.assertEqual(self.poster.take(), [("2", ["first", "second"])])
+        self.assertEqual(self.poll(monitor, fails_with="webhook 1").sent, [])
+        self.poster.failing.clear()
+        self.assertEqual(self.poll(monitor).sent, [])
+        self.assertEqual(self.poster.take(), [("1", ["first", "second"])])
+        self.poll(monitor)
+        self.assertEqual(self.poster.take(), [])
+
+    def test_failed_email_does_not_repeat_discord_posts(self):
+        monitor = ADA + DISCORD.format(f'"{WEBHOOKS}1/a"')
+        self.poll(monitor)
+        self.poster.take()
+        self.client.messages.append(new_message(1))
+        broken = mock.patch.object(FakeMailer, "send", side_effect=ConnectionError("mail is down"))
+        with broken:
+            self.poll(monitor, fails_with="mail is down")
+        self.assertEqual(self.poster.take(), [("1", ["hello"])])
+        # Without the email, the message is complete.
+        only_discord = monitor + "email = false\n"
+        self.poll(only_discord)
+        self.client.messages.append(new_message(2, "next"))
+        self.assertEqual(self.poll(only_discord).sent, [])
+        self.assertEqual(self.poster.take(), [("1", ["next"])])
+        self.assertEqual(self.poll(monitor).sent, [])
+
+    def test_webhook_that_never_worked_gets_the_messages_once_it_does(self):
+        monitor = ADA + DISCORD.format(f'"{WEBHOOKS}1/a"')
+        self.poster.failing["1"] = DiscordError(404, "Unknown Webhook")
+        self.poll(monitor, fails_with="Unknown Webhook")
+        self.client.messages.append(new_message(1))
+        self.assertEqual(len(self.poll(monitor, fails_with="Unknown Webhook").sent), 1)
+        self.poster.failing.clear()
+        self.assertEqual(self.poll(monitor).sent, [])
+        self.assertEqual(self.poster.take()[1:], [("1", ["hello"])])
+
 
 class FailureReportTest(unittest.TestCase):
     def setUp(self):
@@ -259,7 +310,7 @@ class FailureReportTest(unittest.TestCase):
     def test_failure_that_needs_the_owner_comes_before_an_outage(self):
         failures = [
             Failure(ApiError(500, ""), "Down"),
-            Failure(MessagesRefused(["https://example.com/1"], "552 <blocked>"), "Refused"),
+            Failure(MessagesRefused("email", ["https://example.com/1"], "552 <blocked>"), "Refused"),
         ]
         self.fail_with(PollFailed(failures))
         self.fail_with(PollFailed(failures), at=cli.TRANSIENT_ALERT_AFTER)

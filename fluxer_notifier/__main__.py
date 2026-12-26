@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from . import __version__
 from .config import Config, ConfigError, load_config, read_env_file
+from .discord import FilePoster
 from .errors import ApiError, Failure, PollFailed, is_transient
 from .failures import explain, keys_of, log_failure
 from .layout import compose_notice
@@ -118,7 +119,8 @@ def dry_run(config: Config, directory: str) -> int:
     if watched.invites:
         log("dry run: invites are not used, so servers that are not joined yet fail")
         watched = replace(watched, invites=())
-    Notifier(config, watched, state, FileMailer(config, directory), lambda: None).poll()
+    mailer, poster = FileMailer(config, directory), FilePoster(directory)
+    Notifier(config, watched, state, mailer, lambda: None, poster).poll()
     return 0
 
 
@@ -177,7 +179,8 @@ def healthcheck(config: Config) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="fluxer_notifier",
-        description="Email new Fluxer messages that match your monitors. Polls once by default.",
+        description="Send new Fluxer messages that match your monitors by email or to Discord. "
+        "Polls once by default.",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -185,7 +188,7 @@ def main() -> int:
     )
     mode.add_argument("--healthcheck", action="store_true", help="check for a recent successful poll")
     mode.add_argument(
-        "--dry-run", metavar="DIR", help="write emails to DIR as .eml files; send and save nothing"
+        "--dry-run", metavar="DIR", help="write emails and Discord posts to DIR; send and save nothing"
     )
     parser.add_argument("--env-file", metavar="FILE", help="read settings from FILE as well")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")

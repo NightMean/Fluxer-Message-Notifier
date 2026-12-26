@@ -1,6 +1,6 @@
 <h1 align="center">Fluxer Message Notifier</h1>
 
-<p align="center">Emails you new messages from Fluxer servers that match your searches.</p>
+<p align="center">Sends you new messages from Fluxer servers that match your searches, by email or to Discord.</p>
 
 ## What it does
 
@@ -18,6 +18,8 @@ monitor that has new messages:
   24 hours; message links do not.
 - A monitor emails every message once, also when Fluxer's search index publishes it late. A
   message that matches two monitors is in both emails.
+- A monitor can also post to Discord channels, in addition to the email or instead of it. See
+  [Discord](#discord).
 - Large runs are split into numbered emails, small enough that Gmail does not cut them off.
 
 ## Run with Docker Compose
@@ -60,7 +62,8 @@ interval = "15 minutes"
 name = "Release news with pictures"
 contains = ["release", "new version"]
 has = ["image", "video"]
-email_to = "someone.else@example.com"
+email_to = ["someone.else@example.com", "another@example.com"]
+discord_webhooks = ["https://discord.com/api/webhooks/123/abc"]
 ```
 
 - A message must match **every setting** of the monitor.
@@ -77,7 +80,9 @@ sends an email that lists every problem.
 | --- | --- |
 | `name` | Required. The email subject; the number of messages is added to it. |
 | `servers` | in these servers. Without it: every server the account has joined. |
-| `email_to` | Recipient of this monitor's emails, or several separated by commas, instead of `FLUXER_EMAIL_TO`. |
+| `email_to` | One or more recipients of this monitor's emails, instead of `FLUXER_EMAIL_TO`. They see each other's addresses. |
+| `email` | `false`: this monitor sends no emails, only Discord posts. |
+| `discord_webhooks` | One or more Discord webhooks that get this monitor's messages. See [Discord](#discord). |
 | `interval` | Time between checks, from `"5 minutes"` to `"6 days"`, instead of the interval of the whole file. |
 | `users`, `exclude_users` | from these user IDs. |
 | `author_types`, `exclude_author_types` | from a `user`, `bot` or `webhook`. |
@@ -116,6 +121,27 @@ When you change the file:
 After a new monitor or changed filters you get one "Fluxer monitor active" email. It shows how many
 messages of the last 7 days match, so you can see whether the filters do what you want. "Up to" means
 that the number can include duplicates or messages that `exclude_contains` removes.
+
+## Discord
+
+1. In Discord, open the settings of the channel, then **Integrations**, **Webhooks**, **New Webhook**, and
+   copy the webhook's URL.
+2. Add it to the monitor:
+
+   ```toml
+   discord_webhooks = ["https://discord.com/api/webhooks/123/abc"]
+   ```
+
+At the next check, or at once after a restart, the channel gets a short post that shows the webhook
+works. New messages follow as embeds, oldest first, with text, quoted reply, images and file links. The
+title of an embed opens the message in Fluxer.
+
+- Several webhooks are separated by commas. Each one, and the email, gets every message once, also when
+  another one fails.
+- For a thread, add `?thread_id=` and the thread's ID to the URL.
+- Messages from before you added a webhook are not posted.
+- Failures are reported by email, also with `email = false`.
+- Keep the URL secret: whoever has it can post in the channel.
 
 ## Settings
 
@@ -159,12 +185,12 @@ python3 -m fluxer_notifier --env-file .env --loop     # keep running
 python3 -m fluxer_notifier --env-file .env --dry-run out
 ```
 
-`--dry-run` writes the emails it would send to `out/` as `.eml` files. It sends nothing and leaves
+`--dry-run` writes the emails it would send to `out/` as `.eml` files, and Discord posts as `.json` files. It sends nothing and leaves
 the state unchanged. It does not use invites either. For a new monitor this is the email with its number of matches.
 
 ## State
 
-The state file holds the session token, and for each monitor its progress and the IDs of emailed
+The state file holds the session token, and for each monitor its progress and the IDs of sent
 messages. Keep it private and persistent: without it, the notifier registers a new account and
 starts over.
 

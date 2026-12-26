@@ -24,11 +24,16 @@ class ApiError(Exception):
         return self.status in (0, 429) or self.status >= 500
 
 
-class MessagesRefused(Exception):
-    """The mail server does not accept these messages, whatever is sent with them."""
+class DiscordError(ApiError):
+    """Discord did not accept a post."""
 
-    def __init__(self, urls: list[str], reason: str):
+
+class MessagesRefused(Exception):
+    """The mail server or Discord does not accept these messages, whatever is sent with them."""
+
+    def __init__(self, channel: str, urls: list[str], reason: str):
         super().__init__(reason)
+        self.channel = channel
         self.urls = urls
 
 

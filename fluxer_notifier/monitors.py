@@ -1,4 +1,4 @@
-"""The monitors file: which searches to run and where to email their results."""
+"""The monitors file: which searches to run and where to send their results."""
 
 from __future__ import annotations
 
@@ -8,9 +8,14 @@ import re
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypeVar
 
 from .config import MAX_POLL_INTERVAL, ConfigError, recipients
+from .discord import Webhook
 
+T = TypeVar("T")
+
+OPTIONS = {"name", "servers", "interval", "email", "email_to", "discord_webhooks"}
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
 
 MIN_INTERVAL = 5 * 60
@@ -128,6 +133,13 @@ class Monitor:
     email_to: str  # empty: the default recipient
     filters: dict[str, list[str] | bool]
     interval: int = 0  # seconds between checks; 0: the file's interval
+    email: bool = True
+    webhooks: tuple[Webhook, ...] = ()
+
+    @property
+    def channels(self) -> set[str]:
+        """Where every message of this monitor must arrive."""
+        return {*(["email"] if self.email else []), *(hook.channel for hook in self.webhooks)}
 
     def searches(self) -> list[dict]:
         """Search requests whose combined results are what this monitor matches."""
@@ -174,7 +186,7 @@ class MonitorFile:
         return {monitor.name for monitor in self.monitors}
 
 
-def read_list(table: dict, name: str, convert: Callable[[object], str]) -> list[str]:
+def read_list(table: dict, name: str, convert: Callable[[object], T]) -> list[T]:
     """A list setting without duplicates. A single value counts as a list of one."""
     value = table.get(name, [])
     items = value if isinstance(value, list) else [value]
@@ -191,7 +203,7 @@ def read_interval(table: dict, problems: list[str], where: str = "") -> int:
 
 
 def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
-    def attempt(name: str, convert: Callable[[object], str]) -> list[str]:
+    def attempt(name: str, convert: Callable[[object], T]) -> list[T]:
         if table.get(name) == []:
             # Dropping an emptied setting would match far more than was asked for.
             problems.append(f"{where}: {name}: is empty; add a value or remove the setting")
@@ -202,7 +214,7 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
             problems.append(f"{where}: {name}: {exc}")
             return []
 
-    for key in table.keys() - FILTERS.keys() - {"name", "servers", "email_to", "interval"}:
+    for key in table.keys() - FILTERS.keys() - OPTIONS:
         problems.append(f"{where}: unknown setting {key!r}")
 
     filters: dict[str, list[str] | bool] = {}
@@ -221,7 +233,16 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
         elif values:
             filters[name] = values
 
+    email = table.get("email", True)
+    if not isinstance(email, bool):
+        problems.append(f"{where}: email: expected true or false")
+    elif not email and "discord_webhooks" not in table:
+        problems.append(f"{where}: email = false needs discord_webhooks")
+    elif not email and "email_to" in table:
+        problems.append(f"{where}: email_to has no effect with email = false")
     monitor = Monitor(
+        email=email,
+        webhooks=tuple(attempt("discord_webhooks", Webhook.parse)),
         interval=read_interval(table, problems, f"{where}: "),
         name=" ".join(attempt("name", text)),
         servers=tuple(attempt("servers", snowflake)),
