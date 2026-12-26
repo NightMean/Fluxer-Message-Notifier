@@ -3,13 +3,28 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
 
+# The search never looks back more than 7 days, so longer intervals would skip messages.
+MAX_POLL_INTERVAL = 6 * 24 * 3600
+ADDRESS = r"[^\s<>@,;\"]+@[^\s<>@,;\"]+"
+RECIPIENT = rf'(?:{ADDRESS}|(?:"[^"]*"|[^<>@,;"]*)\s*<{ADDRESS}>)'
+RECIPIENTS_RE = re.compile(rf"{RECIPIENT}(?:\s*,\s*{RECIPIENT})*")
+
+
 class ConfigError(Exception):
     pass
+
+
+def recipients(value: str) -> str:
+    """Check addresses here: Python silently drops the ones it cannot separate."""
+    if not RECIPIENTS_RE.fullmatch(value):
+        raise ValueError(f"expected email addresses separated by commas, received {value!r}")
+    return value
 
 
 @dataclass(frozen=True)
@@ -56,6 +71,16 @@ def load_config(env: Mapping[str, str]) -> Config:
         problems.append(f"{name}: expected a positive whole number, received {value!r}")
         return default
 
+    email_to = text("FLUXER_EMAIL_TO", required=True)
+    if email_to:
+        try:
+            recipients(email_to)
+        except ValueError as exc:
+            problems.append(f"FLUXER_EMAIL_TO: {exc}")
+    poll_interval = positive_int("POLL_INTERVAL_SECONDS", 10800)
+    if poll_interval > MAX_POLL_INTERVAL:
+        problems.append(f"POLL_INTERVAL_SECONDS: at most {MAX_POLL_INTERVAL} (6 days)")
+
     tz_name = text("TZ", "UTC")
     try:
         timezone = ZoneInfo(tz_name)
@@ -71,8 +96,8 @@ def load_config(env: Mapping[str, str]) -> Config:
         smtp_port=positive_int("FLUXER_SMTP_PORT", 587),
         smtp_user=text("FLUXER_EMAIL_ADDRESS", required=True),
         smtp_password=text("FLUXER_EMAIL_PASSWORD", required=True),
-        email_to=text("FLUXER_EMAIL_TO", required=True),
-        poll_interval=positive_int("POLL_INTERVAL_SECONDS", 10800),
+        email_to=email_to,
+        poll_interval=poll_interval,
         state_file=state_file,
         heartbeat_file=os.path.join(os.path.dirname(state_file), "last_successful_run"),
         timezone=timezone,

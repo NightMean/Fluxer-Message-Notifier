@@ -30,6 +30,15 @@ MAX_DIGEST_IMAGE_BYTES = 60_000_000  # held in memory at once; further images ar
 MAX_REFUSALS = 15  # per digest; more means the server refuses everything
 
 
+def same_filters(one: dict, other: dict) -> bool:
+    """Compare filters. The order of listed values has no meaning."""
+    return _ordered(one) == _ordered(other)
+
+
+def _ordered(filters: dict) -> dict:
+    return {k: sorted(v) if isinstance(v, list) else v for k, v in filters.items()}
+
+
 class Notifier:
     def __init__(
         self,
@@ -134,7 +143,7 @@ class Notifier:
         for monitor in self.watched.monitors:
             entry = stored.get(monitor.name) or self.renamed_entry(monitor, stored, names)
             servers = entry["servers"]
-            if entry["filters"] != monitor.filters:
+            if not same_filters(entry["filters"], monitor.filters):
                 for progress in servers.values():
                     progress["start"] = str(snowflake_at(progress["checked"]))
                 entry["filters"] = monitor.filters
@@ -149,12 +158,23 @@ class Notifier:
             synced[monitor.name] = entry
         self.state["monitors"] = synced
 
-    @staticmethod
-    def renamed_entry(monitor: Monitor, stored: dict, names: set[str]) -> dict:
+    def renamed_entry(self, monitor: Monitor, stored: dict, names: set[str]) -> dict:
         """The progress of a monitor that only changed its name, else an empty one."""
-        for name, entry in stored.items():
-            if name not in names and entry["filters"] == monitor.filters:
-                return stored.pop(name)
+        servers = set(self.servers(monitor))
+
+        def likeness(name: str) -> float:
+            """Monitors can differ only in their servers, so take the closest one."""
+            known = stored[name]["servers"].keys()
+            return len(known & servers) / (len(known | servers) or 1)
+
+        candidates = [
+            name
+            for name, entry in stored.items()
+            if name not in names and same_filters(entry["filters"], monitor.filters)
+        ]
+        best = max(candidates, key=likeness, default=None)
+        if best is not None and likeness(best) > 0:
+            return stored.pop(best)
         return {"filters": monitor.filters, "servers": {}, "notified_ids": []}
 
     def announce_monitors(self) -> None:

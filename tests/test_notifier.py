@@ -118,6 +118,15 @@ class PollTest(unittest.TestCase):
         renamed = ADA.replace("Workshop |", "W |")
         self.assertEqual(self.poll(renamed).subjects, ["W | New messages from Ada (1)"])
 
+    def test_renamed_monitors_with_the_same_filters_keep_their_own_progress(self):
+        self.client.joined["7"] = "Other"
+        monitors = ADA.replace("Workshop", "B") + ADA.replace("Workshop", "A").replace('"1"', '"7"')
+        self.poll(monitors)
+        self.client.messages += [new_message(1), new_message(2, guild="7")]
+        renamed = monitors.replace("New messages", "News")
+        self.state["monitors"] = dict(sorted(self.state["monitors"].items()))  # as on disk
+        self.assertEqual(self.poll(renamed).subjects, ["B | News from Ada (1)", "A | News from Ada (1)"])
+
     def test_images_beyond_the_memory_budget_are_linked(self):
         self.poll()
         self.client.messages += [

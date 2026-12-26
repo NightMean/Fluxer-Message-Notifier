@@ -40,6 +40,7 @@ class MonitorFileTest(unittest.TestCase):
                 users = ["ada"]
                 has = ["picture"]
                 mentions = []
+                servers = []
                 channels = ["5"]
 
                 [[monitor]]
@@ -53,6 +54,7 @@ class MonitorFileTest(unittest.TestCase):
             "users: expected a numeric ID, received 'ada'",
             "expected one of image, video",
             "mentions: is empty",
+            "servers: is empty",
             "channels needs exactly one entry in servers",
             "two monitors are named 'A'",
             "needs 30 searches",

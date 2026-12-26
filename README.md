@@ -72,7 +72,7 @@ sends an email that lists every problem.
 | --- | --- |
 | `name` | Required. The email subject; the number of messages is added to it. |
 | `servers` | in these servers. Without it: every server the account has joined. |
-| `email_to` | Recipient of this monitor's emails, instead of `FLUXER_EMAIL_TO`. |
+| `email_to` | Recipient of this monitor's emails, or several separated by commas, instead of `FLUXER_EMAIL_TO`. |
 | `users`, `exclude_users` | from these user IDs. |
 | `author_types`, `exclude_author_types` | from a `user`, `bot` or `webhook`. |
 | `channels`, `exclude_channels` | in these channel IDs. `channels` needs exactly one server. |
@@ -117,7 +117,7 @@ Environment variables, validated at startup:
 | `FLUXER_EMAIL_TO` | required | Default recipient, or several separated by commas. Also gets error emails. |
 | `FLUXER_SMTP_HOST` / `FLUXER_SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. Port 465 uses TLS from the start, any other port STARTTLS. |
 | `FLUXER_TOKEN` | empty | Session token of an existing Fluxer account. See [Account](#account). |
-| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks. |
+| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks, at most `518400` (6 days). |
 | `TZ` | `UTC` (Compose: `Europe/Bratislava`) | Time zone of the times in emails. |
 | `FLUXER_CONFIG_DIR` | `./config` | Compose only: folder with `monitors.toml`. |
 | `FLUXER_DATA_VOLUME` | `fluxer-message-notifier-data` | Compose only: name of the state volume. |
@@ -141,6 +141,7 @@ Channel threads are not searched.
 ## Run without Docker
 
 Requires Python 3.11 or newer and no packages. On Windows, also install `tzdata` for time zones.
+Prepare `.env` and `config/monitors.toml` as for Docker Compose, then:
 
 ```bash
 python3 -m fluxer_notifier --env-file .env            # poll once
@@ -149,7 +150,7 @@ python3 -m fluxer_notifier --env-file .env --dry-run out
 ```
 
 `--dry-run` writes the emails it would send to `out/` as `.eml` files. It sends nothing and leaves
-the state unchanged. For a new monitor this is the email with its number of matches.
+the state unchanged. It does not use invites either. For a new monitor this is the email with its number of matches.
 
 ## State
 

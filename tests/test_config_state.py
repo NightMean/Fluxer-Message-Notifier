@@ -9,8 +9,12 @@ from fluxer_notifier.state import StateError, load_state, save_state
 class ConfigTest(unittest.TestCase):
     def test_all_problems_are_reported_together(self):
         with self.assertRaises(ConfigError) as caught:
-            load_config({"POLL_INTERVAL_SECONDS": "0"})
-        for expected in ("POLL_INTERVAL_SECONDS", "FLUXER_EMAIL_TO is required"):
+            load_config({"POLL_INTERVAL_SECONDS": "604800", "FLUXER_EMAIL_TO": "a@x.com; b@x.com"})
+        for expected in (
+            "POLL_INTERVAL_SECONDS: at most",
+            "FLUXER_EMAIL_TO: expected email addresses separated by commas",
+            "FLUXER_EMAIL_PASSWORD is required",
+        ):
             self.assertIn(expected, str(caught.exception))
 
 

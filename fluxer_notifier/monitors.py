@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .config import ConfigError
+from .config import ConfigError, recipients
 
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
 
@@ -39,10 +39,7 @@ def extension(value: object) -> str:
 
 
 def address(value: object) -> str:
-    email = text(value)
-    if "@" not in email:
-        raise ValueError(f"expected an email address, received {value!r}")
-    return email
+    return recipients(text(value))
 
 
 def one_of(**choices: str) -> Callable[[object], str]:
@@ -151,6 +148,10 @@ def read_list(table: dict, name: str, convert: Callable[[object], str]) -> list[
 
 def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
     def attempt(name: str, convert: Callable[[object], str]) -> list[str]:
+        if table.get(name) == []:
+            # Dropping an emptied setting would match far more than was asked for.
+            problems.append(f"{where}: {name}: is empty; add a value or remove the setting")
+            return []
         try:
             return read_list(table, name, convert)
         except ValueError as exc:
@@ -175,9 +176,6 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
             problems.append(f"{where}: {name}: at most {spec.limit} values")
         elif values:
             filters[name] = values
-        elif table[name] == []:
-            # Dropping an emptied filter would match far more than was asked for.
-            problems.append(f"{where}: {name}: is empty; remove it to match everything")
 
     monitor = Monitor(
         name=" ".join(attempt("name", text)),

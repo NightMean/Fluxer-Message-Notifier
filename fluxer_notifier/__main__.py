@@ -8,6 +8,7 @@ import signal
 import sys
 import time
 import traceback
+from dataclasses import replace
 
 from . import __version__
 from .config import Config, ConfigError, load_config, read_env_file
@@ -112,12 +113,15 @@ def describe_failure(exc: Exception) -> tuple[str, str, str]:
 
 
 def dry_run(config: Config, directory: str) -> int:
+    watched = load_monitors(config.monitors_file)
     state = load_state(config.state_file)
     if not (config.token or state.get("token")):
         print("--dry-run needs a session: set FLUXER_TOKEN or poll once first", file=sys.stderr)
         return 2
     state["last_register_at"] = time.time()  # never replace the account in a dry run
-    watched = load_monitors(config.monitors_file)
+    if watched.invites:
+        log("dry run: invites are not used, so servers that are not joined yet fail")
+        watched = replace(watched, invites=())
     Notifier(config, watched, state, FileMailer(config, directory), lambda: None).poll()
     return 0
 
@@ -197,7 +201,11 @@ def main() -> int:
         f"interval {config.poll_interval}s"
     )
     if args.dry_run:
-        return dry_run(config, args.dry_run)
+        try:
+            return dry_run(config, args.dry_run)
+        except (ConfigError, StateError, ApiError) as exc:
+            print(exc, *getattr(exc, "__notes__", []), sep="\n", file=sys.stderr)
+            return 1
     mailer = SmtpMailer(config)
     reporter = FailureReporter(config, mailer)
     if args.loop:
