@@ -15,6 +15,7 @@ from .digest import (
     Post,
     channel_link,
     compose_digest,
+    custom_emojis,
     media,
     render_card,
     split_cards,
@@ -32,7 +33,7 @@ from .discord import (
 from .errors import ApiError, DiscordError, Failure, MessagesRefused, PollFailed, is_transient
 from .failures import log_failure
 from .fluxer import FORWARD, MAX_DOWNLOAD_BYTES, FluxerClient, snowflake_at
-from .images import AvatarLoader, load_attachment_image
+from .images import AvatarLoader, EmojiLoader, load_attachment_image
 from .layout import Section, compose_notice
 from .log import log
 from .mailer import SmtpMailer
@@ -82,6 +83,7 @@ class Notifier:
         self.poster = poster or DiscordPoster()
         self.client = FluxerClient.discover(state)
         self.avatars = AvatarLoader(self.client)
+        self.emojis = EmojiLoader(self.client)
         self.members: dict[tuple[str, str], dict | None] = {}
         self.guild_names: dict[str, str] = {}  # every joined server
         self.failures: list[Failure] = []
@@ -498,6 +500,7 @@ class Notifier:
             reply=reply,
             reply_avatar=self.avatars.for_user(reply_author, 32) if reply_author.get("id") else None,
             images=images,
+            emojis=self.emojis.load(custom_emojis(message, reply)),
         )
 
     def find_reply(self, message: dict) -> dict | None:

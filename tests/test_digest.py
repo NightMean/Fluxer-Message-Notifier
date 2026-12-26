@@ -55,6 +55,16 @@ class DigestTest(unittest.TestCase):
         for cid in embedded:
             self.assertIn(f"cid:{cid[1:-1]}", html)
 
+    def test_custom_emojis_are_pictures_except_in_code_or_when_missing(self):
+        text = "<:wave:5> & <a:dance:6> :smile: `<:code:7>` <:gone:8>"
+        reply = {**REPLY, "content": "quoted <:wave:5>"}
+        images = dict.fromkeys(("5", "6", "7"), default_avatar("1"))
+        card = render_card(make_digest(), make_post(make_message(10, text), reply, emojis=images))
+        self.assertEqual(card.html.count("cid:emoji-5@"), 2)
+        self.assertRegex(card.html, r'<img[^>]*> &amp; <img[^>]*alt=":dance:"[^>]*> 😄 `&lt;:code:7&gt;` :gone:')
+        self.assertEqual({c for c in card.icons if "emoji" in c}, {"emoji-5", "emoji-6"})
+        self.assertIn(":wave: & :dance: 😄", card.text)
+
     def test_full_reply_is_quoted_above_the_author(self):
         plain, html = bodies(compose((make_message(10), REPLY)))
         self.assertIn(REPLY["content"], plain)

@@ -22,6 +22,7 @@
 - One digest email per monitor instead of one email per message
 - Discord posts through webhooks, in addition to email or instead of it
 - Replies with the full quoted message, forwards, nicknames, avatars and embedded images
+- Custom server emojis as pictures in emails
 - Every message is sent once, even when Fluxer finds it late or a delivery fails
 - Clear emails when something needs your attention, which you can turn off
 - No Python packages to install

@@ -6,7 +6,7 @@ import html
 import json
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 EMOJI_FILE = os.path.join(os.path.dirname(__file__), "assets", "emoji_map.json")
 EMOJI_RE = re.compile(r"(?<![\w<]):([\w+\-]{1,64}):(?![\w])")
 URL_RE = re.compile(r"(https?://[^\s<>\"|`“”]+)")
-CUSTOM_EMOJI_RE = re.compile(r"<a?(:\w+:)\d+>")
+CUSTOM_EMOJI_RE = re.compile(r"<a?(:\w+:)(\d+)>")  # made by a server
 MENTION_RE = re.compile(r"<(@!?|#)(\d+)>")
 CODE_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
 
@@ -78,14 +78,19 @@ def link(url: str, label: str | None = None) -> str:
     return f'<a href="{html.escape(url)}" style="color:#5b57e0">{html.escape(label or url)}</a>'
 
 
-def convert(text: str, names: dict[str, str]) -> Iterator[tuple[str, str]]:
-    """Resolve mentions and emoji outside code. Yields each text with the URL before it."""
+def convert(
+    text: str,
+    names: dict[str, str],
+    prose_text: Callable[[str], str],
+    code_text: Callable[[str], str],
+) -> Iterator[tuple[str, str]]:
+    """Resolve mentions, and convert text and code. Yields each text with the URL before it."""
     position = 0
     for code in [*CODE_RE.finditer(text), None]:
         prose = text[position : code.start() if code else None]
-        yield from _split_urls(resolve_mentions(prose, names), replace_emojis)
+        yield from _split_urls(resolve_mentions(prose, names), prose_text)
         if code:
-            yield from _split_urls(code.group(), str)
+            yield from _split_urls(code.group(), code_text)
             position = code.end()
 
 
@@ -94,18 +99,35 @@ def _split_urls(text: str, convert_text: Callable[[str], str]) -> Iterator[tuple
     yield "", convert_text(first)
     for match, following in zip(rest[::2], rest[1::2], strict=True):
         url, tail = split_url(match)
-        yield url, tail + convert_text(following)
+        yield url, convert_text(tail + following)
 
 
-def render_html(text: str, names: dict[str, str]) -> str:
-    """Convert, escape and link URLs."""
-    return "".join(
-        (link(url) if url else "") + html.escape(part) for url, part in convert(text, names)
+def render_html(text: str, names: dict[str, str], emojis: Mapping[str, str] = {}) -> str:
+    """Convert, escape and link URLs. ``emojis`` has image addresses by custom emoji id."""
+
+    def prose(part: str) -> str:
+        converted, position = "", 0
+        for match in CUSTOM_EMOJI_RE.finditer(part):
+            if match[2] in emojis:
+                converted += html.escape(replace_emojis(part[position : match.start()]))
+                converted += emoji_img(emojis[match[2]], match[1])
+                position = match.end()
+        return converted + html.escape(replace_emojis(part[position:]))
+
+    parts = convert(text, names, prose, html.escape)
+    return "".join((link(url) if url else "") + part for url, part in parts)
+
+
+def emoji_img(src: str, name: str) -> str:
+    # Outlook uses the attributes. Elsewhere the emoji grows with the text around it.
+    return (
+        f'<img src="{src}" width="20" height="20" alt="{name}" title="{name}" '
+        'style="width:1.4em;height:1.4em;vertical-align:-0.3em">'
     )
 
 
 def render_plain(text: str, names: dict[str, str]) -> str:
-    return "".join(url + part for url, part in convert(text, names))
+    return "".join(url + part for url, part in convert(text, names, replace_emojis, str))
 
 
 def format_time(iso_ts: str, tz: ZoneInfo) -> str:

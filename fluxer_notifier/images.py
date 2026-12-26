@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 
 from .fluxer import FluxerClient, download
 from .log import log
@@ -85,3 +86,26 @@ class AvatarLoader:
                 log(f"avatar download failed ({exc}); using default avatar")
                 self.cache[url] = default_avatar(user_id)
         return self.cache[url]
+
+
+class EmojiLoader:
+    """Downloads the emojis that servers made themselves, once per run."""
+
+    def __init__(self, client: FluxerClient):
+        self.client = client
+        self.cache: dict[str, bytes | None] = {}
+
+    def load(self, emoji_ids: Iterable[str]) -> dict[str, bytes]:
+        """Images by emoji id. Without one, the email shows the emoji's name."""
+        for emoji_id in emoji_ids:
+            if emoji_id not in self.cache and self.client.media:
+                self.cache[emoji_id] = self._download(emoji_id)
+        return {i: self.cache[i] for i in emoji_ids if self.cache.get(i)}
+
+    def _download(self, emoji_id: str) -> bytes | None:
+        try:
+            data = download(f"{self.client.media}/emojis/{emoji_id}.png?size=48")
+        except Exception as exc:  # noqa: BLE001 - the email shows its name instead
+            log(f"emoji download failed ({exc}); using its name")
+            return None
+        return data if image_subtype(data) else None

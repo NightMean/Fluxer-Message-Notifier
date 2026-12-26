@@ -55,6 +55,7 @@ def make_post(message, reply=None, **overrides):
         "reply": reply,
         "reply_avatar": default_avatar("7") if reply else None,
         "images": {},
+        "emojis": {},
     }
     return Post(**{**values, **overrides})
 

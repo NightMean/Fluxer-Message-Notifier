@@ -13,6 +13,7 @@ from .images import image_subtype
 from .layout import DIVIDER, page_html
 from .mailer import SmtpMailer
 from .text import (
+    CUSTOM_EMOJI_RE,
     display_name,
     format_time,
     human_size,
@@ -53,6 +54,7 @@ class Post:
     reply: dict | None
     reply_avatar: bytes | None
     images: dict[str, bytes]  # attachment id -> image data to embed
+    emojis: dict[str, bytes]  # custom emoji id -> image data
 
 
 @dataclass(frozen=True)
@@ -61,7 +63,7 @@ class Card:
     url: str
     html: str
     text: str
-    avatars: dict[str, bytes]  # by content id, like the images
+    icons: dict[str, bytes]  # avatars and emojis by content id, like the images
     images: dict[str, bytes]
 
 
@@ -138,6 +140,12 @@ def written_text(message: dict) -> str:
     return "\n".join([*(source.get("content") or "" for source in sources), *embed_texts(message)])
 
 
+def custom_emojis(*messages: dict | None) -> list[str]:
+    """Ids of the custom emojis that the given messages show."""
+    text = "\n".join(written_text(message) for message in messages if message)
+    return list(dict.fromkeys(match[2] for match in CUSTOM_EMOJI_RE.finditer(text)))
+
+
 def quoted_text(message: dict) -> str:
     """Everything a quoted message contains, as text. Files are named, not linked."""
     parts = [message_text(message), *embed_texts(message), media_summary(message)]
@@ -151,7 +159,7 @@ def media_summary(message: dict) -> str:
 
 
 def render_reply(
-    guild_id: str, message: dict, reply: dict, names: dict, avatar_cid: str
+    guild_id: str, message: dict, reply: dict, names: dict, emojis: dict, avatar_cid: str
 ) -> tuple[str, str]:
     """Rows above the card, joined to it by an elbow line at the avatar's centre."""
     url = message_link(guild_id, message["channel_id"], reply["id"])
@@ -173,7 +181,7 @@ def render_reply(
                   </td>
                 </tr>
               </table>
-              <div style="font-size:13px;color:#6b6a7a;line-height:19px;margin-top:2px;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere">{render_html(body, names)}</div>
+              <div style="font-size:13px;color:#6b6a7a;line-height:19px;margin-top:2px;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere">{render_html(body, names, emojis)}</div>
             </div>
           </td>
         </tr>
@@ -236,7 +244,7 @@ def render_attachments(attachments: list[dict], images: dict[str, bytes]) -> tup
     return link_section("Attachments", rows, note), text
 
 
-def render_embeds(embeds: list[dict], names: dict) -> tuple[str, str]:
+def render_embeds(embeds: list[dict], names: dict, emojis: dict) -> tuple[str, str]:
     rows, lines = [], []
     for embed in embeds:
         url = embed.get("url")
@@ -247,7 +255,7 @@ def render_embeds(embeds: list[dict], names: dict) -> tuple[str, str]:
             continue
         row = link(url, title or embed.get("type") or "embed") if url else html.escape(title)
         if text:
-            row += f'<div style="white-space:pre-wrap">{render_html(text, names)}</div>'
+            row += f'<div style="white-space:pre-wrap">{render_html(text, names, emojis)}</div>'
         if image:
             row += f"<div>{link(image, 'Image')}</div>"
         rows.append(f'<li style="margin:4px 0">{row}</li>')
@@ -274,17 +282,20 @@ def render_card(digest: Digest, post: Post) -> Card:
     posted = format_time(message.get("timestamp", ""), digest.timezone)
     names = mention_names(message, reply)
     names |= {f"#{key}": name for key, name in digest.channel_names.items()}
+    emojis = {key: f"cid:emoji-{key}@{CID_DOMAIN}" for key in post.emojis}
     attachments = media(message, "attachments")
 
     reply_html = reply_text = ""
     if reply:
-        reply_html, reply_text = render_reply(post.guild_id, message, reply, names, reply_cid)
+        reply_html, reply_text = render_reply(
+            post.guild_id, message, reply, names, emojis, reply_cid
+        )
     attachments_html, attachments_text = render_attachments(attachments, images)
     images_html = render_images(attachments, images, url)
-    embeds_html, embeds_text = render_embeds(media(message, "embeds"), names)
+    embeds_html, embeds_text = render_embeds(media(message, "embeds"), names, emojis)
 
     has_media = attachments_text or embeds_text
-    text_html = render_html(content, names) or ("" if has_media else NO_TEXT_HTML)
+    text_html = render_html(content, names, emojis) or ("" if has_media else NO_TEXT_HTML)
     if text_html:
         text_html = f'<div style="font-size:15px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere">{text_html}</div>'
     text_plain = render_plain(content, names) or ("" if has_media else "(no text)")
@@ -305,11 +316,13 @@ def render_card(digest: Digest, post: Post) -> Card:
         f"{post.author_name} · {channel} · {posted} · open: {url}\n"
         f"{reply_text}{text_plain}{attachments_text}{embeds_text}"
     )
-    avatars = {avatar_cid: post.avatar}
+    icons = {avatar_cid: post.avatar}
     if reply_cid:
-        avatars[reply_cid] = post.reply_avatar
+        icons[reply_cid] = post.reply_avatar
+    # An emoji inside code stays text. Its unused image would look like an attachment.
+    icons |= {f"emoji-{key}": post.emojis[key] for key, src in emojis.items() if src in card_html}
     embedded = {f"image-{image_id}": data for image_id, data in images.items()}
-    return Card(message["id"], url, card_html, card_text, avatars, embedded)
+    return Card(message["id"], url, card_html, card_text, icons, embedded)
 
 
 def split_cards(cards: list[Card]) -> list[list[Card]]:
@@ -369,7 +382,7 @@ def compose_digest(
     html_part = msg.get_payload()[1]
     images: dict[str, bytes] = {}
     for card in cards:
-        images.update(card.avatars | card.images)
+        images.update(card.icons | card.images)
     for cid, data in images.items():
         subtype = image_subtype(data) or "png"
         html_part.add_related(
