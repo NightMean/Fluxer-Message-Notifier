@@ -94,7 +94,7 @@ class Notifier:
         """Send new messages. A failing monitor or server does not hold back the others."""
         self.save()  # fail before registering an account that could not be stored
         try:
-            open_session(self.client, self.state, self.config.token)
+            open_session(self.client, self.state, self.config.token, self.watched.account_name)
         finally:
             self.save()
         self.announce_replacement_account()

@@ -14,10 +14,11 @@ REGISTRATION_COOLDOWN = 6 * 3600
 REJECTION_GRACE = 6 * 3600
 
 
-def register_account(client: FluxerClient, state: dict) -> dict:
+def register_account(client: FluxerClient, state: dict, name: str = "") -> dict:
+    """Create an instant account. ``name`` is its display name, from which Fluxer makes the username."""
     for _attempt in range(3):
         body = {
-            "global_name": f"notifier{random.randint(1000, 9999)}",
+            "global_name": name or f"notifier{random.randint(1000, 9999)}",
             "consent": True,
             "date_of_birth": "1996-04-12",
         }
@@ -43,7 +44,9 @@ def register_account(client: FluxerClient, state: dict) -> dict:
     raise RuntimeError("could not register a Fluxer account")
 
 
-def open_session(client: FluxerClient, state: dict, configured_token: str) -> None:
+def open_session(
+    client: FluxerClient, state: dict, configured_token: str, account_name: str = ""
+) -> None:
     """Give the client a working token.
 
     Registers an account when ``state`` has none, or when its token has been rejected for
@@ -86,7 +89,7 @@ def open_session(client: FluxerClient, state: dict, configured_token: str) -> No
         )
         raise exc
     replaced = bool(state.get("token"))
-    result = register_account(client, state)
+    result = register_account(client, state, account_name)
     if replaced:
         old = {"token": state["token"], "user_id": state.get("user_id")}
         state.setdefault("previous_accounts", []).append(old)

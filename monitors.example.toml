@@ -4,6 +4,10 @@
 # Invite codes of servers the notifier's account should join.
 invites = ["abc123"]
 
+# Name of the Fluxer account that the notifier creates. Without it: "notifier" and four digits.
+# It has no effect on an account that exists already.
+# account_name = "Workshop notifier"
+
 # Time between checks. A monitor can have its own.
 interval = "3 hours"
 

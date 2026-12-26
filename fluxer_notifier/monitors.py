@@ -19,6 +19,7 @@ T = TypeVar("T")
 OPTIONS = {"name", "servers", "interval", "email", "email_to", "discord_webhooks", "discord_name"}
 FILE_OPTIONS = {
     "invites",
+    "account_name",
     "interval",
     "discord_name",
     "start_messages",
@@ -29,6 +30,7 @@ FILE_OPTIONS = {
 }
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
 
+MAX_ACCOUNT_NAME = 32
 MIN_INTERVAL = 5 * 60
 UNITS = {"minute": 60, "hour": 3600, "day": 24 * 3600}
 
@@ -74,6 +76,21 @@ def username(value: object) -> str:
         raise ValueError(
             f'expected at most {MAX_USERNAME} characters without "discord" or "clyde", which '
             f"Discord does not allow, received {value!r}"
+        )
+    return name
+
+
+def display_name(value: object) -> str:
+    """A name that Fluxer accepts for an account."""
+    name = text(value)
+    if (
+        length(name) > MAX_ACCOUNT_NAME
+        or name.lower() in ("everyone", "here")
+        or "system message" in name.lower()
+    ):
+        raise ValueError(
+            f"expected at most {MAX_ACCOUNT_NAME} characters and not a name that Fluxer reserves, "
+            f"such as everyone, received {value!r}"
         )
     return name
 
@@ -204,6 +221,7 @@ class MonitorFile:
     invites: tuple[str, ...]
     interval: int = 0  # for monitors without their own; 0: POLL_INTERVAL_SECONDS
     discord_name: str = FROM_NAME  # for monitors without their own
+    account_name: str = ""  # for a new Fluxer account; empty: "notifier" and four digits
     start_messages: bool = True  # say by email and in Discord that a monitor has started
 
     @property
@@ -355,6 +373,12 @@ def load_monitors(path: str) -> MonitorFile:
     except ValueError as exc:
         problems.append(f"invites: {exc}")
         invites = []
+    account_name = ""
+    try:
+        if "account_name" in data:
+            account_name = display_name(data["account_name"])
+    except ValueError as exc:
+        problems.append(f"account_name: {exc}")
     start_messages = data.get("start_messages", True)
     if not isinstance(start_messages, bool):
         problems.append("start_messages: expected true or false")
@@ -363,4 +387,11 @@ def load_monitors(path: str) -> MonitorFile:
     discord_name = read_username(data, problems) or FROM_NAME
     if problems:
         raise ConfigError(f"invalid monitors file {path}:", problems)
-    return MonitorFile(tuple(monitors), tuple(invites), default_interval, discord_name, start_messages)
+    return MonitorFile(
+        tuple(monitors),
+        tuple(invites),
+        default_interval,
+        discord_name,
+        account_name,
+        start_messages,
+    )
