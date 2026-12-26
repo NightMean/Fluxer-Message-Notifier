@@ -70,7 +70,7 @@ discord_webhooks = ["https://discord.com/api/webhooks/123/abc"]
 - In a list, **one matching value is enough**. The second monitor finds messages that contain
   "release" or "new version", and that have an image or a video.
 - A setting that you leave out matches everything.
-- `invites` and `interval` above the first `[[monitor]]` are for the whole file.
+- `invites`, `interval` and `discord_name` above the first `[[monitor]]` are for the whole file.
 
 The file is read at every check, so edits need no restart. To apply them at once, restart the
 container. A mistake in it stops all monitors and
@@ -136,6 +136,9 @@ At the next check, or at once after a restart, the channel gets a short post tha
 works and links to what is monitored in Fluxer. New messages follow as embeds, oldest first, with text,
 quoted reply, images and file links. The title of an embed opens the message in Fluxer.
 
+- Posts come from "Fluxer Monitor". To change the name, set `discord_name` above the first `[[monitor]]`.
+- A webhook without an icon gets the notifier's icon. To use another one, set it in Discord before you
+  add the webhook here, or at any time later.
 - Several webhooks are separated by commas. Each one, and the email, gets every message once, also when
   another one fails.
 - For a thread, add `?thread_id=` and the thread's ID to the URL.

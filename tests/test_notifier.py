@@ -230,7 +230,8 @@ class PollTest(unittest.TestCase):
         self.poll()
         self.client.messages.append(new_message(1, "before Discord"))
         self.poll()
-        self.poll(monitor)
+        self.poll('discord_name = "News bot"\n' + monitor)
+        self.assertEqual({p["username"] for _, p in self.poster.posts}, {"News bot"})
         greeting = [
             "New messages of **Workshop \\| New messages from Ada** in "
             "[Ada's Workshop](https://fluxer.com/channels/1) arrive here from now on."

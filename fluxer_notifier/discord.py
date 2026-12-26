@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import os
@@ -39,12 +40,14 @@ WEBHOOK_RE = re.compile(
     re.ASCII,
 )
 COLOR = 0x5B57E0
+ICON_FILE = os.path.join(os.path.dirname(__file__), "assets", "icon.png")
 T = TypeVar("T")
 ATTEMPTS = 5
 MAX_WAIT = 60
 TIMEOUT = 60
 
-# Discord's limits. All but the first two are per post.
+# Discord's limits. All but the first three are per post.
+MAX_USERNAME = 80
 MAX_NAME = 256  # author and title
 MAX_DESCRIPTION = 4096
 MAX_TEXT = 6000
@@ -272,16 +275,28 @@ class DiscordPoster:
     def post(self, webhook: Webhook, payload: dict, files: dict[str, bytes]) -> None:
         body, content_type = encode_form(payload, files)
         # Without "wait", Discord does not report a message that it could not save.
-        url = f"{API}/webhooks/{webhook.id}/{webhook.token}?wait=true"
-        if webhook.thread_id:
-            url += f"&thread_id={webhook.thread_id}"
-        headers = {"User-Agent": USER_AGENT, "Content-Type": content_type}
+        query = "?wait=true" + (f"&thread_id={webhook.thread_id}" if webhook.thread_id else "")
+        self._request("POST", webhook, query, body, content_type)
+
+    def add_icon(self, webhook: Webhook) -> None:
+        """Give a webhook the notifier's icon, unless its owner chose one."""
+        if json.loads(self._request("GET", webhook)).get("avatar"):
+            return
+        with open(ICON_FILE, "rb") as fh:
+            icon = base64.b64encode(fh.read()).decode()
+        body = json.dumps({"avatar": f"data:image/png;base64,{icon}"}).encode()
+        self._request("PATCH", webhook, "", body, "application/json")
+
+    def _request(
+        self, method: str, webhook: Webhook, query: str = "", body: bytes | None = None, kind: str = ""
+    ) -> bytes:
+        url = f"{API}/webhooks/{webhook.id}/{webhook.token}{query}"
+        headers = {"User-Agent": USER_AGENT} | ({"Content-Type": kind} if kind else {})
         for attempt in range(ATTEMPTS):
-            request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+            request = urllib.request.Request(url, data=body, headers=headers, method=method)
             try:
                 with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
-                    resp.read()
-                return
+                    return resp.read()
             except urllib.error.HTTPError as exc:
                 answer = http_error(exc)
                 message = answer.body.get("message") if isinstance(answer.body, dict) else ""
@@ -301,6 +316,9 @@ class FilePoster(DiscordPoster):
     def __init__(self, directory: str):
         self.directory = directory
         self.count = 0
+
+    def add_icon(self, webhook: Webhook) -> None:
+        pass  # a dry run changes nothing
 
     def post(self, webhook: Webhook, payload: dict, files: dict[str, bytes]) -> None:
         self.count += 1

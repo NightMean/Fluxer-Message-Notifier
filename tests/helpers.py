@@ -117,6 +117,9 @@ class FakePoster:
             raise self.failing[webhook.id]
         self.posts.append((webhook.id, payload))
 
+    def add_icon(self, webhook):
+        pass
+
     def take(self):
         """Webhook id and embed texts of each post since the last call."""
         posts, self.posts = self.posts, []

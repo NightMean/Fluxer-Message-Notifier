@@ -59,6 +59,7 @@ class MonitorFileTest(unittest.TestCase):
         with self.assertRaises(ConfigError) as caught:
             make_monitors("""
                 interval = 3
+                discord_name = "My Discord bot"
 
                 [[monitor]]
                 name = "A"
@@ -84,6 +85,7 @@ class MonitorFileTest(unittest.TestCase):
             "exclude_has: expected one of",
             "mentions: is empty",
             '- interval: expected "5 minutes" to "6 days"',
+            "- discord_name: expected at most 80 characters",
             "monitor 'A': interval: expected",
             "servers: is empty",
             "channels needs exactly one entry in servers",

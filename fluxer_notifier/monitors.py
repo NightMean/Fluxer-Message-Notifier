@@ -11,11 +11,13 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from .config import MAX_POLL_INTERVAL, ConfigError, recipients
-from .discord import Webhook
+from .discord import MAX_USERNAME, Webhook, length
+from .mailer import FROM_NAME
 
 T = TypeVar("T")
 
 OPTIONS = {"name", "servers", "interval", "email", "email_to", "discord_webhooks"}
+FILE_OPTIONS = {"invites", "interval", "discord_name", "monitor"}
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
 
 MIN_INTERVAL = 5 * 60
@@ -54,6 +56,17 @@ def hostname(value: object) -> str:
 
 def extension(value: object) -> str:
     return text(value).lower().removeprefix(".")
+
+
+def username(value: object) -> str:
+    """A name that Discord accepts for the sender of a post."""
+    name = text(value)
+    if length(name) > MAX_USERNAME or re.search("discord|clyde", name, re.IGNORECASE):
+        raise ValueError(
+            f'expected at most {MAX_USERNAME} characters without "discord" or "clyde", which '
+            f"Discord does not allow, received {value!r}"
+        )
+    return name
 
 
 def address(value: object) -> str:
@@ -180,6 +193,7 @@ class MonitorFile:
     monitors: tuple[Monitor, ...]
     invites: tuple[str, ...]
     interval: int = 0  # for monitors without their own; 0: POLL_INTERVAL_SECONDS
+    discord_name: str = FROM_NAME  # sender of the Discord posts
 
     @property
     def names(self) -> set[str]:
@@ -270,7 +284,7 @@ def load_monitors(path: str) -> MonitorFile:
     except (OSError, ValueError) as exc:
         raise ConfigError(f"cannot read the monitors file {path}: {exc}") from exc
 
-    problems = [f"unknown setting {key!r}" for key in data.keys() - {"invites", "interval", "monitor"}]
+    problems = [f"unknown setting {key!r}" for key in data.keys() - FILE_OPTIONS]
     tables = data.get("monitor", [])
     if not isinstance(tables, list) or not all(isinstance(table, dict) for table in tables):
         problems.append("write each monitor below its own [[monitor]] line")
@@ -289,6 +303,11 @@ def load_monitors(path: str) -> MonitorFile:
         problems.append(f"invites: {exc}")
         invites = []
     default_interval = read_interval(data, problems)
+    discord_name = FROM_NAME
+    try:
+        discord_name = username(data.get("discord_name", FROM_NAME))
+    except ValueError as exc:
+        problems.append(f"discord_name: {exc}")
     if problems:
         raise ConfigError(f"invalid monitors file {path}:", problems)
-    return MonitorFile(tuple(monitors), tuple(invites), default_interval)
+    return MonitorFile(tuple(monitors), tuple(invites), default_interval, discord_name)

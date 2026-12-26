@@ -86,12 +86,14 @@ class PosterTest(unittest.TestCase):
 
         class Discord(BaseHTTPRequestHandler):
             def do_POST(self):  # noqa: N802 - the name is given
-                body = self.rfile.read(int(self.headers["Content-Length"]))
+                body = self.rfile.read(int(self.headers["Content-Length"] or 0))
                 requests.append((self.path, self.headers, body))
                 status, answer = answers.pop(0)
                 self.send_response(status)
                 self.end_headers()
                 self.wfile.write(json.dumps(answer).encode())
+
+            do_GET = do_PATCH = do_POST  # noqa: N815
 
             def log_message(self, *_args):
                 pass
@@ -122,6 +124,14 @@ class PosterTest(unittest.TestCase):
         self.assertEqual(json.loads(payload.get_payload(decode=True)), {"content": "é"})
         self.assertEqual(file.get_param("name", header="Content-Disposition"), "files[0]")
         self.assertEqual(file.get_payload(decode=True), PNG + b"\r\n--")
+
+    def test_icon_is_added_only_when_the_owner_did_not_choose_one(self):
+        webhook = Webhook.parse("https://discord.com/api/webhooks/1/abc")
+        self.answers += [(200, {"avatar": "chosen"}), (200, {"avatar": None}), (200, {})]
+        DiscordPoster().add_icon(webhook)
+        self.assertEqual(len(self.requests), 1)
+        DiscordPoster().add_icon(webhook)
+        self.assertEqual([key for key in json.loads(self.requests[2][2])], ["avatar"])
 
     def test_other_errors_are_not_repeated_because_the_post_may_have_arrived(self):
         self.answers += [(500, {}), (404, {"message": "Unknown Webhook", "code": 10015})]
