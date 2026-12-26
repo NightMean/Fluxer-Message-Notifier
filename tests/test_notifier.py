@@ -296,10 +296,11 @@ class ScheduleTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         monitors = os.path.join(directory.name, "monitors.toml")
         with open(monitors, "w", encoding="utf-8") as fh:
-            fh.write(ADA + 'interval = "15 minutes"\n' + BOB)
+            fh.write('interval = "3 hours"\n' + ADA + 'interval = "15 minutes"\n' + BOB)
         self.config = make_config(
             FLUXER_STATE_FILE=os.path.join(directory.name, "state.json"),
             FLUXER_MONITORS_FILE=monitors,
+            POLL_INTERVAL_SECONDS="7200",  # only for files without an interval
         )
         save_state(self.config.state_file, {"token": "t"})
         self.now = self.start = 1_800_000_000

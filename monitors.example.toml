@@ -4,12 +4,15 @@
 # Invite codes of servers the notifier's account should join.
 invites = ["abc123"]
 
+# Time between checks. A monitor can have its own.
+interval = "3 hours"
+
 # Each [[monitor]] is one search with its own email. The name is the email subject.
 [[monitor]]
 name = "New messages from Ada"
 users = ["1234567890123456789"]      # Ada
 servers = ["9876543210987654321"]    # Workshop
-interval = "15 minutes"              # instead of the default interval
+interval = "15 minutes"              # instead of the interval above
 
 [[monitor]]
 name = "Release news with pictures"

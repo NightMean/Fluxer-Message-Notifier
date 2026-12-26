@@ -47,7 +47,8 @@ container has no special rights. Portainer shows those values to anyone who can 
 `monitors.toml` lists the monitors:
 
 ```toml
-invites = ["abc123"]    # servers to join
+invites = ["abc123"]     # servers to join
+interval = "3 hours"     # time between checks
 
 [[monitor]]
 name = "Workshop | New messages from Ada"  # the email subject
@@ -66,6 +67,7 @@ email_to = "someone.else@example.com"
 - In a list, **one matching value is enough**. The second monitor finds messages that contain
   "release" or "new version", and that have an image or a video.
 - A setting that you leave out matches everything.
+- `invites` and `interval` above the first `[[monitor]]` are for the whole file.
 
 The file is read at every check, so edits need no restart. To apply them at once, restart the
 container. A mistake in it stops all monitors and
@@ -76,7 +78,7 @@ sends an email that lists every problem.
 | `name` | Required. The email subject; the number of messages is added to it. |
 | `servers` | in these servers. Without it: every server the account has joined. |
 | `email_to` | Recipient of this monitor's emails, or several separated by commas, instead of `FLUXER_EMAIL_TO`. |
-| `interval` | Time between checks, from `"5 minutes"` to `"6 days"`, instead of `POLL_INTERVAL_SECONDS`. |
+| `interval` | Time between checks, from `"5 minutes"` to `"6 days"`, instead of the interval of the whole file. |
 | `users`, `exclude_users` | from these user IDs. |
 | `author_types`, `exclude_author_types` | from a `user`, `bot` or `webhook`. |
 | `channels`, `exclude_channels` | in these channel IDs. `channels` needs exactly one server. |
@@ -125,7 +127,7 @@ Environment variables, validated at startup:
 | `FLUXER_EMAIL_TO` | required | Default recipient, or several separated by commas. Also gets error emails. |
 | `FLUXER_SMTP_HOST` / `FLUXER_SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. Port 465 uses TLS from the start, any other port STARTTLS. |
 | `FLUXER_TOKEN` | empty | Session token of an existing Fluxer account. See [Account](#account). |
-| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks of monitors without their own `interval`, at most `518400` (6 days). |
+| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks when `monitors.toml` has no `interval`, at most `518400` (6 days). Edits of that file are noticed at the latest after this time. |
 | `TZ` | `UTC` (Compose: `Europe/Bratislava`) | Time zone of the times in emails. |
 | `FLUXER_CONFIG_DIR` | `./config` | Compose only: folder with `monitors.toml`. |
 | `FLUXER_DATA_VOLUME` | `fluxer-message-notifier-data` | Compose only: name of the state volume. |

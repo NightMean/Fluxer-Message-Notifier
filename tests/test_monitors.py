@@ -36,6 +36,8 @@ class MonitorFileTest(unittest.TestCase):
     def test_mistakes_are_reported_together_instead_of_widening_the_search(self):
         with self.assertRaises(ConfigError) as caught:
             make_monitors("""
+                interval = 3
+
                 [[monitor]]
                 name = "A"
                 user = ["10"]
@@ -59,7 +61,8 @@ class MonitorFileTest(unittest.TestCase):
             "has: expected one of image, video",
             "exclude_has: expected one of",
             "mentions: is empty",
-            'interval: expected "5 minutes" to "6 days"',
+            '- interval: expected "5 minutes" to "6 days"',
+            "monitor 'A': interval: expected",
             "servers: is empty",
             "channels needs exactly one entry in servers",
             "two monitors are named 'A'",

@@ -127,7 +127,7 @@ class Monitor:
     servers: tuple[str, ...]  # empty: every joined server
     email_to: str  # empty: the default recipient
     filters: dict[str, list[str] | bool]
-    interval: int = 0  # seconds between checks; 0: the default interval
+    interval: int = 0  # seconds between checks; 0: the file's interval
 
     def searches(self) -> list[dict]:
         """Search requests whose combined results are what this monitor matches."""
@@ -167,6 +167,7 @@ def has_phrase(content: str, phrase: str) -> bool:
 class MonitorFile:
     monitors: tuple[Monitor, ...]
     invites: tuple[str, ...]
+    interval: int = 0  # for monitors without their own; 0: POLL_INTERVAL_SECONDS
 
     @property
     def names(self) -> set[str]:
@@ -178,6 +179,15 @@ def read_list(table: dict, name: str, convert: Callable[[object], str]) -> list[
     value = table.get(name, [])
     items = value if isinstance(value, list) else [value]
     return list(dict.fromkeys(convert(item) for item in items))
+
+
+def read_interval(table: dict, problems: list[str], where: str = "") -> int:
+    """The interval setting of a monitor or of the whole file, 0 without one."""
+    try:
+        return interval(table["interval"]) if "interval" in table else 0
+    except ValueError as exc:
+        problems.append(f"{where}interval: {exc}")
+        return 0
 
 
 def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
@@ -211,15 +221,8 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
         elif values:
             filters[name] = values
 
-    seconds = 0
-    if "interval" in table:
-        try:
-            seconds = interval(table["interval"])
-        except ValueError as exc:
-            problems.append(f"{where}: interval: {exc}")
-
     monitor = Monitor(
-        interval=seconds,
+        interval=read_interval(table, problems, f"{where}: "),
         name=" ".join(attempt("name", text)),
         servers=tuple(attempt("servers", snowflake)),
         email_to=", ".join(attempt("email_to", address)),
@@ -246,7 +249,7 @@ def load_monitors(path: str) -> MonitorFile:
     except (OSError, ValueError) as exc:
         raise ConfigError(f"cannot read the monitors file {path}: {exc}") from exc
 
-    problems = [f"unknown setting {key!r}" for key in data.keys() - {"invites", "monitor"}]
+    problems = [f"unknown setting {key!r}" for key in data.keys() - {"invites", "interval", "monitor"}]
     tables = data.get("monitor", [])
     if not isinstance(tables, list) or not all(isinstance(table, dict) for table in tables):
         problems.append("write each monitor below its own [[monitor]] line")
@@ -264,6 +267,7 @@ def load_monitors(path: str) -> MonitorFile:
     except ValueError as exc:
         problems.append(f"invites: {exc}")
         invites = []
+    default_interval = read_interval(data, problems)
     if problems:
         raise ConfigError(f"invalid monitors file {path}:\n  - " + "\n  - ".join(problems))
-    return MonitorFile(tuple(monitors), tuple(invites))
+    return MonitorFile(tuple(monitors), tuple(invites), default_interval)

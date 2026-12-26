@@ -214,7 +214,7 @@ class Notifier:
         )
         if checked > time.time():  # the clock was set back
             return 0
-        return checked + (monitor.interval or self.config.poll_interval)
+        return checked + (monitor.interval or self.watched.interval or self.config.poll_interval)
 
     def is_due(self, monitor: Monitor) -> bool:
         return self.due_at(monitor) <= time.time() + DUE_SLACK
