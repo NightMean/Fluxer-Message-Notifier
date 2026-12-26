@@ -215,10 +215,7 @@ def main() -> int:
 
     if args.healthcheck:
         return healthcheck(config)
-    log(
-        f"Fluxer Message Notifier {__version__}: monitors from {config.monitors_file}, "
-        f"interval {config.poll_interval}s"
-    )
+    log(f"Fluxer Message Notifier {__version__}: monitors from {config.monitors_file}")
     if args.dry_run:
         try:
             return dry_run(config, args.dry_run)
