@@ -36,7 +36,7 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(
             embed["description"].split("\n\n"),
             [
-                f"> **@ada** · [open](https://fluxer.com/channels/1/2/{reply['id']})\n"
+                f"> Replying to **[@ada](https://fluxer.com/channels/1/2/{reply['id']})**\n"
                 "> line one\n> line two",
                 "**bold** 😄 #✨・news",
                 "[Build](https://x/b)\nok",

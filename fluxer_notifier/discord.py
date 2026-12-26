@@ -139,9 +139,9 @@ def describe(post: Post, names: dict[str, str]) -> str:
     message, reply = post.message, post.reply
     blocks = []
     if reply:
-        name = escape(display_name(reply.get("author") or {}))
         url = message_link(post.guild_id, message["channel_id"], reply["id"])
-        quote = f"**@{name}** · [open]({url})\n{render_plain(quoted_text(reply), names)}"
+        author = masked_link(f"@{display_name(reply.get('author') or {})}", url)
+        quote = f"Replying to **{author}**\n{render_plain(quoted_text(reply), names)}"
         blocks.append("\n".join(f"> {line}" for line in quote.splitlines()))
     blocks.append(render_plain(message_text(message), names))
     blocks += [f"[Sticker: {escape(s.get('name') or '')}]" for s in media(message, "stickers")]
