@@ -8,6 +8,7 @@
   </p>
   <p>
     <a href="#features">Features</a> ·
+    <a href="#screenshots">Screenshots</a> ·
     <a href="#quick-start">Quick start</a> ·
     <a href="#monitors">Monitors</a> ·
     <a href="#discord">Discord</a> ·
@@ -26,6 +27,15 @@
 - Every message is sent once, even when Fluxer finds it late or a delivery fails
 - Clear emails when something needs your attention, which you can turn off
 - No Python packages to install
+
+## Screenshots
+
+Emails from two monitors: one follows a person, the other a word in all servers.
+
+<p align="center">
+  <img src="docs/email-person.png" alt="Email with two messages from one person: a text with a link, and a reply with an image" width="49%">
+  <img src="docs/email-word.png" alt="Email with messages from two servers that contain the word release: one with an image, one from a bot" width="49%">
+</p>
 
 ## Quick start
 
@@ -205,11 +215,11 @@ set `failure_emails = false`.
 
 ## Support this project
 
-<p align="center">
+<p align="center"><sub><sub>
   <a href="https://github.com/sponsors/NightMean"><img src="https://raw.githubusercontent.com/NightMean/NightMean/main/assets/sponsors/sponsor-github.png" width="184" height="37" alt="Sponsor NightMean on GitHub"></a>
   <a href="https://www.buymeacoffee.com/nightmean"><img src="https://raw.githubusercontent.com/NightMean/NightMean/main/assets/sponsors/sponsor-buy-me-a-coffee.png" width="132" height="37" alt="Buy me a coffee"></a>
   <a href="https://ko-fi.com/nightmean"><img src="https://raw.githubusercontent.com/NightMean/NightMean/main/assets/sponsors/sponsor-ko-fi.png" width="184" height="37" alt="Support me on Ko-fi"></a>
-</p>
+</sub></sub></p>
 
 ## Credits
 
