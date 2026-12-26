@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -68,6 +69,14 @@ def message_link(guild_id: str, channel_id: str, message_id: str) -> str:
     return f"{FLUXER_ORIGIN}/channels/{guild_id}/{channel_id}/{message_id}"
 
 
+def avatar_id(kind: str, user_id: str, image: bytes) -> str:
+    """Identify an avatar by its image too: it can differ per server and per webhook message.
+
+    Keep ids short. Mail clients can fail to match a Content-ID header that was folded.
+    """
+    return f"{kind}-{user_id}-{zlib.crc32(image):08x}"
+
+
 def avatar_img(cid: str, size: int) -> str:
     return (
         f'<img src="cid:{cid}@{CID_DOMAIN}" width="{size}" height="{size}" alt="" '
@@ -99,19 +108,45 @@ def media(message: dict, field: str) -> list[dict]:
     return [item for source in sources for item in source.get(field) or []]
 
 
+def embed_text(embed: dict) -> str:
+    """The text of a bot's embed. Other types are previews of links in the message."""
+    if embed.get("type") != "rich":
+        return ""
+    fields = [f"{f.get('name') or ''}\n{f.get('value') or ''}" for f in embed.get("fields") or []]
+    parts = [
+        (embed.get("author") or {}).get("name"),
+        embed.get("description"),
+        *fields,
+        (embed.get("footer") or {}).get("text"),
+    ]
+    return "\n".join(part.strip() for part in parts if part and part.strip())
+
+
+def quoted_text(message: dict) -> str:
+    """Everything a quoted message contains, as text. Files are named, not linked."""
+    parts = [message_text(message)]
+    for embed in media(message, "embeds"):
+        if embed.get("type") == "rich":
+            parts += [embed.get("title"), embed_text(embed)]
+    parts.append(media_summary(message))
+    return "\n".join(filter(None, parts)) or "(no text)"
+
+
 def media_summary(message: dict) -> str:
     names = [item.get("filename") or "attachment" for item in media(message, "attachments")]
     names += [f"sticker {item.get('name')}" for item in media(message, "stickers")]
     return f"({', '.join(names)})" if names else ""
 
 
-def render_reply(guild_id: str, message: dict, reply: dict, names: dict) -> tuple[str, str]:
+def render_reply(
+    guild_id: str, message: dict, reply: dict, names: dict, avatar_cid: str
+) -> tuple[str, str]:
     """Rows above the card, joined to it by an elbow line at the avatar's centre."""
     url = message_link(guild_id, message["channel_id"], reply["id"])
-    body = message_text(reply) or media_summary(reply) or "(no text)"
+    body = quoted_text(reply)
     author = reply.get("author") or {}
     name = display_name(author)
-    avatar = avatar_img(f"reply-avatar-{author['id']}", 16) if author.get("id") else ""
+    avatar = avatar_img(avatar_cid, 16) if avatar_cid else ""
     reply_html = f"""
         <tr>
           <td style="width:19px;height:16px;padding:0;font-size:1px;line-height:16px">&nbsp;</td>
@@ -189,23 +224,23 @@ def render_attachments(attachments: list[dict], images: dict[str, bytes]) -> tup
     return link_section("Attachments", rows, note), text
 
 
-def render_embeds(embeds: list[dict]) -> tuple[str, str]:
+def render_embeds(embeds: list[dict], names: dict) -> tuple[str, str]:
     rows, lines = [], []
     for embed in embeds:
         url = embed.get("url")
         title = embed.get("title") or ""
-        # Bots put their text in rich embeds; other types are previews of links in the message.
-        description = (embed.get("description") or "") if embed.get("type") == "rich" else ""
-        if not (url or title or description):
+        text = embed_text(embed)
+        image = (embed.get("image") or {}).get("url") if embed.get("type") == "rich" else None
+        if not (url or title or text or image):
             continue
-        heading = link(url, title or embed.get("type") or "embed") if url else html.escape(title)
-        rows.append(
-            f'<li style="margin:4px 0">{heading}'
-            f'<div style="white-space:pre-wrap">{render_html(description, {})}</div></li>'
-            if description
-            else f'<li style="margin:4px 0">{heading}</li>'
-        )
-        lines.append("- " + "\n  ".join(filter(None, (title, url, description))))
+        row = link(url, title or embed.get("type") or "embed") if url else html.escape(title)
+        if text:
+            row += f'<div style="white-space:pre-wrap">{render_html(text, names)}</div>'
+        if image:
+            row += f"<div>{link(image, 'Image')}</div>"
+        rows.append(f'<li style="margin:4px 0">{row}</li>')
+        text = render_plain(text, names)
+        lines.append("- " + "\n  ".join(filter(None, (title, url, text, image))))
     text = "\n\nLinks:\n" + "\n".join(lines) if lines else ""
     return link_section("Links", rows), text
 
@@ -220,15 +255,21 @@ def render_card(digest: Digest, post: Post) -> Card:
     channel = f"#{digest.channel_names.get(channel_id) or channel_id}"
     if not digest.server:
         channel = f"{post.guild_name} {channel}"
-    avatar_cid = f"avatar-{post.guild_id}-{message['author']['id']}"
+    avatar_cid = avatar_id("avatar", message["author"]["id"], post.avatar)
+    reply_cid = ""
+    if reply and post.reply_avatar:
+        reply_cid = avatar_id("reply-avatar", reply["author"]["id"], post.reply_avatar)
     posted = format_time(message.get("timestamp", ""), digest.timezone)
     names = mention_names(message, reply)
+    names |= {f"#{key}": name for key, name in digest.channel_names.items()}
     attachments = media(message, "attachments")
 
-    reply_html, reply_text = render_reply(post.guild_id, message, reply, names) if reply else ("", "")
+    reply_html = reply_text = ""
+    if reply:
+        reply_html, reply_text = render_reply(post.guild_id, message, reply, names, reply_cid)
     attachments_html, attachments_text = render_attachments(attachments, images)
     images_html = render_images(attachments, images, url)
-    embeds_html, embeds_text = render_embeds(media(message, "embeds"))
+    embeds_html, embeds_text = render_embeds(media(message, "embeds"), names)
 
     has_media = attachments_text or embeds_text
     text_html = render_html(content, names) or ("" if has_media else NO_TEXT_HTML)
@@ -253,8 +294,8 @@ def render_card(digest: Digest, post: Post) -> Card:
         f"{reply_text}{text_plain}{attachments_text}{embeds_text}"
     )
     avatars = {avatar_cid: post.avatar}
-    if post.reply_avatar:
-        avatars[f"reply-avatar-{reply['author']['id']}"] = post.reply_avatar
+    if reply_cid:
+        avatars[reply_cid] = post.reply_avatar
     embedded = {f"image-{image_id}": data for image_id, data in images.items()}
     return Card(message["id"], url, card_html, card_text, avatars, embedded)
 

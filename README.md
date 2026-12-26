@@ -11,7 +11,7 @@ messages:
 
 - Messages are listed newest first with channel, time, author avatar and nickname, and a link
   that opens the message in Fluxer.
-- Replies quote the full message they answer, and forwards show the forwarded text and files.
+- Replies quote the full message they answer and name its files, and forwards show the forwarded text and files.
 - Attached images are embedded in the email, so they stay visible. Large ones are resized to 1200
   pixels wide. Clicking an image opens the message.
 - Other files, spoilers and explicit images are linked. Fluxer's file links expire after about

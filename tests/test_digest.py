@@ -1,10 +1,17 @@
 import unittest
 from unittest import mock
 
-from fluxer_notifier.digest import MAX_CARDS_BYTES, compose_digest, render_card, split_cards
+from fluxer_notifier.digest import (
+    CID_DOMAIN,
+    MAX_CARDS_BYTES,
+    avatar_id,
+    compose_digest,
+    render_card,
+    split_cards,
+)
 from fluxer_notifier.images import default_avatar, load_attachment_image
 from fluxer_notifier.mailer import SmtpMailer
-from fluxer_notifier.text import human_size, render_html, replace_emojis
+from fluxer_notifier.text import human_size, render_html, render_plain, replace_emojis
 from tests.helpers import FIRST_ID, bodies, make_config, make_digest, make_message, make_post
 
 REPLY = {"id": "9", "content": "quoted\nsecond line", "author": {"id": "7", "username": "bine"}}
@@ -42,9 +49,9 @@ class DigestTest(unittest.TestCase):
         email = compose((make_message(10), REPLY), (make_message(11), REPLY))
         _plain, html = bodies(email)
         embedded = [part["Content-ID"] for part in email.walk() if part["Content-ID"]]
-        self.assertEqual(
-            embedded, ["<avatar-1-10@fluxer-monitor>", "<reply-avatar-7@fluxer-monitor>"]
-        )
+        self.assertEqual(len(embedded), 2)  # one author and one replied-to author
+        longest = avatar_id("reply-avatar", "9" * 19, b"")
+        self.assertLessEqual(len(f"Content-ID: <{longest}@{CID_DOMAIN}>"), 78)
         for cid in embedded:
             self.assertIn(f"cid:{cid[1:-1]}", html)
 
@@ -53,6 +60,27 @@ class DigestTest(unittest.TestCase):
         self.assertIn(REPLY["content"], plain)
         self.assertLess(html.index(REPLY["content"]), html.index("ada (nick)"))
         self.assertIn("https://fluxer.com/channels/1/2/9", html)
+
+    def test_bot_embeds_and_quoted_files_are_not_lost(self):
+        embed = {
+            "type": "rich",
+            "author": {"name": "Status bot"},
+            "fields": [{"name": "API", "value": "down for <@42>"}],
+            "image": {"url": "https://cdn.example/graph.png"},
+            "footer": {"text": "checked just now"},
+        }
+        mentions = [{"id": "42", "username": "eve"}]
+        reply = {**REPLY, "embeds": [embed], "attachments": [{"filename": "plan.pdf"}]}
+        for message, quoted, expected in (
+            (make_message(10, "", embeds=[embed], mentions=mentions), None, "graph.png"),
+            (make_message(10, mentions=mentions), reply, "second line"),
+            (make_message(10), reply, "plan.pdf"),
+        ):
+            for body in bodies(compose((message, quoted))):
+                for text in ("Status bot", "API", "checked just now", expected):
+                    self.assertIn(text, body)
+                self.assertNotIn("(no text)", body)
+                self.assertIn("@eve" if message.get("mentions") else "42", body)
 
     def test_forwarded_message_shows_its_text_and_files(self):
         snapshot = {
@@ -125,9 +153,10 @@ class AttachmentImageTest(unittest.TestCase):
 class TextTest(unittest.TestCase):
     def test_emoji_shortcodes_are_converted_outside_urls(self):
         self.assertEqual(replace_emojis("ok :thinking: :nope_xyz:"), "ok 🤔 :nope_xyz:")
-        out = render_html("https://example.com/:thinking: :joy:", {})
-        self.assertIn("https://example.com/:thinking:", out)
-        self.assertIn("😂", out)
+        for render in (render_html, render_plain):
+            out = render("https://example.com/:thinking:/a :joy:", {})
+            self.assertIn("https://example.com/:thinking:/a", out)
+            self.assertIn("😂", out)
 
     def test_markup_is_escaped_and_urls_linked(self):
         out = render_html("see https://example.com/a?b=1&c=2 <b>", {})
@@ -139,11 +168,15 @@ class TextTest(unittest.TestCase):
             ("(see https://example.com/a).", "https://example.com/a"),
             ("[docs](https://example.com/b)", "https://example.com/b"),
             ("https://example.com/c_(d)", "https://example.com/c_(d)"),
+            ("||https://example.com/e||", "https://example.com/e"),
+            ("https://example.com/Moore's_law: read", "https://example.com/Moore&#x27;s_law"),
         ):
             self.assertIn(f'href="{url}"', render_html(text, {}))
 
     def test_mentions_resolve_to_names(self):
         self.assertEqual(render_html("hi <@42>", {"42": "A & B"}), "hi @A &amp; B")
+        card = render_card(make_digest(), make_post(make_message(1, "<:wave:12> in <#2>, <@5>")))
+        self.assertIn("\n:wave: in #general, <@5>", card.text)
 
     def test_human_size(self):
         self.assertEqual(human_size(10249067), "9.8 MB")

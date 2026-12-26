@@ -12,8 +12,9 @@ from zoneinfo import ZoneInfo
 
 EMOJI_FILE = os.path.join(os.path.dirname(__file__), "assets", "emoji_map.json")
 EMOJI_RE = re.compile(r"(?<![\w<]):([A-Za-z0-9_+\-]{1,50}):(?![\w])")
-URL_RE = re.compile(r"(https?://[^\s<>\"']+)")
-MENTION_RE = re.compile(r"<@!?(\d+)>")
+URL_RE = re.compile(r"(https?://[^\s<>\"|`“”]+)")
+CUSTOM_EMOJI_RE = re.compile(r"<a?(:\w+:)\d+>")
+MENTION_RE = re.compile(r"<(@!?|#)(\d+)>")
 
 
 @lru_cache(maxsize=1)
@@ -30,7 +31,7 @@ def replace_emojis(text: str) -> str:
         code = match.group(1)
         return mapping.get(code) or mapping.get(code.lower()) or match.group(0)
 
-    return EMOJI_RE.sub(substitute, text)
+    return CUSTOM_EMOJI_RE.sub(r"\1", EMOJI_RE.sub(substitute, text))
 
 
 def display_name(user: dict) -> str:
@@ -49,7 +50,14 @@ def mention_names(*messages: dict | None) -> dict[str, str]:
 
 
 def resolve_mentions(text: str, names: dict[str, str]) -> str:
-    return MENTION_RE.sub(lambda m: "@" + names.get(m.group(1), m.group(0)), text)
+    """Replace mentions by names. ``names`` has user ids, and channel ids after a "#"."""
+
+    def substitute(match: re.Match) -> str:
+        sign = match.group(1)[0]
+        name = names.get(match.group(2) if sign == "@" else "#" + match.group(2))
+        return sign + name if name else match.group(0)
+
+    return MENTION_RE.sub(substitute, text)
 
 
 def split_url(match: str) -> tuple[str, str]:
@@ -58,7 +66,7 @@ def split_url(match: str) -> tuple[str, str]:
     while end:
         char = match[end - 1]
         unbalanced = char == ")" and match.count(")", 0, end) > match.count("(", 0, end)
-        if not (char in ".,;!?*]" or unbalanced):
+        if not (char in ".,:;!?*~]'’…" or unbalanced):
             break
         end -= 1
     return match[:end], match[end:]
@@ -80,7 +88,8 @@ def render_html(text: str, names: dict[str, str]) -> str:
 
 
 def render_plain(text: str, names: dict[str, str]) -> str:
-    return replace_emojis(resolve_mentions(text, names))
+    parts = URL_RE.split(resolve_mentions(text, names))
+    return "".join(part if index % 2 else replace_emojis(part) for index, part in enumerate(parts))
 
 
 def format_time(iso_ts: str, tz: ZoneInfo) -> str:
