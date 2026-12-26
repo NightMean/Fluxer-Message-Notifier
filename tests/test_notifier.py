@@ -368,6 +368,16 @@ class FailureReportTest(unittest.TestCase):
         self.assertEqual(self.mailer.subjects, [subject])
         self.assertIn("unknown setting 'typo'", bodies(self.mailer.sent[0])[0])
 
+    def test_failure_emails_can_be_turned_off_even_when_the_file_has_a_mistake(self):
+        self.write_monitors("failure_emails = false\n" + ADA)
+        self.fail_with(KeyError("surprise"))
+        self.write_monitors("failure_emails = false\n" + ADA + "typo = 1")
+        self.fail_with(AssertionError("must not connect"))
+        self.assertEqual(self.mailer.subjects, [])
+        self.write_monitors(ADA + "typo = 1")
+        self.fail_with(AssertionError("must not connect"))
+        self.assertEqual(len(self.mailer.subjects), 1)
+
     def test_failed_polls_retry_sooner_up_to_the_interval(self):
         delays = [cli.next_delay(failures, 10800, None) for failures in range(8)]
         self.assertEqual(delays, [10800, 300, 600, 1200, 2400, 4800, 9600, 10800])

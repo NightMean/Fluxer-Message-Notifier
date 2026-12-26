@@ -17,7 +17,7 @@ from .mailer import FROM_NAME
 T = TypeVar("T")
 
 OPTIONS = {"name", "servers", "interval", "email", "email_to", "discord_webhooks", "discord_name"}
-FILE_OPTIONS = {"invites", "interval", "discord_name", "monitor"}
+FILE_OPTIONS = {"invites", "interval", "discord_name", "failure_emails", "monitor"}
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
 
 MIN_INTERVAL = 5 * 60
@@ -287,11 +287,23 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
     return monitor
 
 
+def read_toml(path: str) -> dict:
+    with open(path, encoding="utf-8-sig") as fh:  # Windows editors may add a BOM
+        return tomllib.loads(fh.read())
+
+
+def wants_failure_emails(path: str) -> bool:
+    """Whether to email failures. Also works for a file whose settings have mistakes."""
+    try:
+        return read_toml(path).get("failure_emails") is not False
+    except (OSError, ValueError):
+        return True  # the setting cannot be read
+
+
 def load_monitors(path: str) -> MonitorFile:
     """Read the monitors file, reporting every problem in one error."""
     try:
-        with open(path, encoding="utf-8-sig") as fh:  # Windows editors may add a BOM
-            data = tomllib.loads(fh.read())
+        data = read_toml(path)
     except (OSError, ValueError) as exc:
         raise ConfigError(f"cannot read the monitors file {path}: {exc}") from exc
 
@@ -313,6 +325,8 @@ def load_monitors(path: str) -> MonitorFile:
     except ValueError as exc:
         problems.append(f"invites: {exc}")
         invites = []
+    if not isinstance(data.get("failure_emails", True), bool):
+        problems.append("failure_emails: expected true or false")
     default_interval = read_interval(data, problems)
     discord_name = read_username(data, problems) or FROM_NAME
     if problems:

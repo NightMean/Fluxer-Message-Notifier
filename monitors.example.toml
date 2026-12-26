@@ -10,6 +10,9 @@ interval = "3 hours"
 # Sender of the Discord posts. A monitor can have its own.
 discord_name = "Fluxer Monitor"
 
+# Email the default recipient when something fails. The container log has the failures too.
+failure_emails = true
+
 # Each [[monitor]] is one search with its own email. The name is the email subject.
 [[monitor]]
 name = "New messages from Ada"

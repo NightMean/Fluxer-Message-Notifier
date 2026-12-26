@@ -18,7 +18,7 @@ from .failures import explain, keys_of, log_failure
 from .layout import compose_notice
 from .log import log
 from .mailer import FileMailer, SmtpMailer
-from .monitors import load_monitors
+from .monitors import load_monitors, wants_failure_emails
 from .notifier import Notifier
 from .state import StateError, load_state, save_state
 
@@ -29,7 +29,10 @@ HEALTH_GRACE_SECONDS = 3600  # allowed on top of the poll interval
 
 
 class FailureReporter:
-    """Emails the owner about failed polls, at most once a day about the same one."""
+    """Emails the owner about failed polls, at most once a day about the same one.
+
+    ``failure_emails = false`` in the monitors file turns this off. The log has every failure.
+    """
 
     def __init__(self, config: Config, mailer: SmtpMailer):
         self.config = config
@@ -54,7 +57,8 @@ class FailureReporter:
             failures = [failure for failure in failures if not is_transient(failure.error)]
 
         keys = [key for failure in failures for key in keys_of(failure)]
-        if any(now - record.get(key, 0) > ERROR_NOTIFY_INTERVAL for key in keys):
+        unsent = any(now - record.get(key, 0) > ERROR_NOTIFY_INTERVAL for key in keys)
+        if unsent and wants_failure_emails(self.config.monitors_file):
             sections = explain(failures, now - since if since else 0)
             subject = sections[0].title
             if len(sections) > 1:
@@ -179,7 +183,8 @@ def healthcheck(config: Config) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="fluxer_notifier",
-        description="Send new Fluxer messages that match your monitors by email or to Discord. "
+        description="Monitor Fluxer servers for new messages that match your searches and send them "
+        "by email or to Discord. "
         "Polls once by default.",
     )
     mode = parser.add_mutually_exclusive_group()

@@ -60,6 +60,7 @@ class MonitorFileTest(unittest.TestCase):
             make_monitors("""
                 interval = 3
                 discord_name = "My Discord bot"
+                failure_emails = "no"
 
                 [[monitor]]
                 name = "A"
@@ -86,6 +87,7 @@ class MonitorFileTest(unittest.TestCase):
             "mentions: is empty",
             '- interval: expected "5 minutes" to "6 days"',
             "- discord_name: expected at most 80 characters",
+            "- failure_emails: expected true or false",
             "monitor 'A': interval: expected",
             "servers: is empty",
             "channels needs exactly one entry in servers",
