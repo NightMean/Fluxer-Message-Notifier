@@ -5,9 +5,9 @@
 ## What it does
 
 You define any number of monitors. Each one is a Fluxer message search, for example "messages from
-these users", "messages that mention a release and have an image", or both. Every three hours
-(configurable) the notifier runs all searches and sends one digest email per monitor that has new
-messages:
+these users", "messages that mention a release and have an image", or both. Every three hours, or at
+an interval that you set per monitor, the notifier runs the searches and sends one digest email per
+monitor that has new messages:
 
 - Messages are listed newest first with channel, time, author avatar and nickname, and a link
   that opens the message in Fluxer.
@@ -32,9 +32,10 @@ docker compose up -d --build
 docker compose logs --tail 100 fluxer-message-notifier
 ```
 
-The container polls at startup and then at every interval. It becomes healthy after the first
-successful poll, and unhealthy when no poll has succeeded for the interval plus one hour. A failed
-poll is retried after 5 minutes, then at growing delays up to the interval.
+The container checks each monitor at its interval, also across restarts. The log says when the next
+check is. The container becomes healthy after the first successful poll, and unhealthy when no poll has
+succeeded for `POLL_INTERVAL_SECONDS` plus one hour. A failed check is retried after 5 minutes, then
+at growing delays up to `POLL_INTERVAL_SECONDS`. Other monitors keep their interval.
 
 For Portainer, deploy this repository as a Git-backed stack and enter the same variables as the
 stack environment. Put `monitors.toml` in a folder on the Docker host and set `FLUXER_CONFIG_DIR` to
@@ -52,6 +53,7 @@ invites = ["abc123"]    # servers to join
 name = "Workshop | New messages from Ada"  # the email subject
 users = ["1234567890123456789"]            # Ada
 servers = ["9876543210987654321"]          # Workshop
+interval = "15 minutes"
 
 [[monitor]]
 name = "Release news with pictures"
@@ -65,7 +67,8 @@ email_to = "someone.else@example.com"
   "release" or "new version", and that have an image or a video.
 - A setting that you leave out matches everything.
 
-The file is read at every check, so edits need no restart. A mistake in it stops all monitors and
+The file is read at every check, so edits need no restart. To apply them at once, restart the
+container. A mistake in it stops all monitors and
 sends an email that lists every problem.
 
 | Setting | Matches messages |
@@ -73,12 +76,13 @@ sends an email that lists every problem.
 | `name` | Required. The email subject; the number of messages is added to it. |
 | `servers` | in these servers. Without it: every server the account has joined. |
 | `email_to` | Recipient of this monitor's emails, or several separated by commas, instead of `FLUXER_EMAIL_TO`. |
+| `interval` | Time between checks, from `"5 minutes"` to `"6 days"`, instead of `POLL_INTERVAL_SECONDS`. |
 | `users`, `exclude_users` | from these user IDs. |
 | `author_types`, `exclude_author_types` | from a `user`, `bot` or `webhook`. |
 | `channels`, `exclude_channels` | in these channel IDs. `channels` needs exactly one server. |
 | `contains` | with one of these words or phrases. Whole words, upper or lower case. |
 | `contains_all` | with all of these words or phrases. |
-| `exclude_contains` | without any of these words or phrases, also in forwarded text and in bot messages. Whole words: `leak` does not exclude "leaks". |
+| `exclude_contains` | without any of these words or phrases, also in forwarded text and in bot messages. Whole words: `leak` excludes "leak's" but not "leaks". |
 | `has`, `exclude_has` | with an `image`, `video`, `sound`, `file`, `link`, `embed` or `sticker`, or that are a `forward`. |
 | `has_all` | with all of these. |
 | `mentions`, `exclude_mentions` | that mention these user IDs. |
@@ -92,6 +96,9 @@ sends an email that lists every problem.
 
 Some lists need one search per value, and every combination of them counts. A monitor can use up to
 25 searches per server.
+
+Checks more often than every three hours look at recent messages only. Every three hours the last 7
+days are searched again, which finds messages that Fluxer's search index published late.
 
 To get an ID, turn on developer mode in Fluxer and copy it from the context menu of the user,
 channel or server. Message links contain IDs too:
@@ -118,7 +125,7 @@ Environment variables, validated at startup:
 | `FLUXER_EMAIL_TO` | required | Default recipient, or several separated by commas. Also gets error emails. |
 | `FLUXER_SMTP_HOST` / `FLUXER_SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. Port 465 uses TLS from the start, any other port STARTTLS. |
 | `FLUXER_TOKEN` | empty | Session token of an existing Fluxer account. See [Account](#account). |
-| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks, at most `518400` (6 days). |
+| `POLL_INTERVAL_SECONDS` | `10800` | Seconds between checks of monitors without their own `interval`, at most `518400` (6 days). |
 | `TZ` | `UTC` (Compose: `Europe/Bratislava`) | Time zone of the times in emails. |
 | `FLUXER_CONFIG_DIR` | `./config` | Compose only: folder with `monitors.toml`. |
 | `FLUXER_DATA_VOLUME` | `fluxer-message-notifier-data` | Compose only: name of the state volume. |
@@ -145,8 +152,8 @@ Requires Python 3.11 or newer and no packages. On Windows, also install `tzdata`
 Prepare `.env` and `config/monitors.toml` as for Docker Compose, then:
 
 ```bash
-python3 -m fluxer_notifier --env-file .env            # poll once
-python3 -m fluxer_notifier --env-file .env --loop     # poll repeatedly
+python3 -m fluxer_notifier --env-file .env            # check all monitors once
+python3 -m fluxer_notifier --env-file .env --loop     # keep running
 python3 -m fluxer_notifier --env-file .env --dry-run out
 ```
 
@@ -163,7 +170,7 @@ starts over.
 
 | Symptom | Meaning |
 | --- | --- |
-| `no new messages` in the log | Normal. |
+| `no new messages` in the log | Normal. `checked 0 of 2 monitor(s)` means that none was due. |
 | `INDEXING` in the log | Fluxer is rebuilding its search index. A retry catches up. |
 | `cannot read state file` in the log or email | The state file is damaged. Restore it, or delete it to start over with a new account. |
 | "Fluxer monitor configuration error" email | `monitors.toml` is missing or has mistakes. The email lists them. |

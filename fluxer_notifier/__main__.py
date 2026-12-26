@@ -9,6 +9,7 @@ import sys
 import time
 import traceback
 from dataclasses import replace
+from typing import NamedTuple
 
 from . import __version__
 from .config import Config, ConfigError, load_config, read_env_file
@@ -67,20 +68,30 @@ class FailureReporter:
             save_state(self.config.state_file, state)
 
 
-def poll_once(config: Config, mailer: SmtpMailer, reporter: FailureReporter) -> bool:
-    """Run one poll and report a failure. Returns whether it succeeded."""
+class Outcome(NamedTuple):
+    ok: bool
+    next_check: float | None  # when a monitor that did not fail is due; None: unknown
+
+
+def poll_once(
+    config: Config, mailer: SmtpMailer, reporter: FailureReporter, *, only_due: bool = False
+) -> Outcome:
+    """Run one poll and report a failure."""
+    notifier = None
     try:
         # Read again for every poll, so that edits need no restart.
         watched = load_monitors(config.monitors_file)
         state = load_state(config.state_file)
         save = lambda: save_state(config.state_file, state)  # noqa: E731
-        Notifier(config, watched, state, mailer, save).poll()
+        notifier = Notifier(config, watched, state, mailer, save)
+        notifier.poll(only_due=only_due)
         reporter.clear(state)
-        return True
+        return Outcome(True, notifier.next_check())
     except Exception as exc:  # noqa: BLE001 - report and fail the run
         log(f"poll failed: {type(exc).__name__}: {exc}")
         reporter.report(exc)
-        return False
+        synced = notifier is not None and notifier.synced
+        return Outcome(False, notifier.next_check() if synced else None)
 
 
 def describe_failure(exc: Exception) -> tuple[str, str, str]:
@@ -126,24 +137,30 @@ def dry_run(config: Config, directory: str) -> int:
     return 0
 
 
-def retry_delay(failures: int, interval: int) -> int:
-    """Seconds until the next poll: the interval, or sooner after failures."""
-    if not failures:
-        return interval
-    return min(interval, FIRST_RETRY_SECONDS * 2 ** min(failures - 1, 16))
+def next_delay(failures: int, interval: int, next_check: float | None) -> float:
+    """Seconds until the next poll: when a monitor is due, or sooner after failures.
+
+    Never longer than the default interval, so that edits of the monitors file are noticed.
+    """
+    delays = [interval]
+    if failures:
+        delays.append(FIRST_RETRY_SECONDS * 2 ** min(failures - 1, 16))
+    if next_check is not None:
+        delays.append(max(0, next_check - time.time()))
+    return min(delays)
 
 
 def run_loop(config: Config, mailer: SmtpMailer, reporter: FailureReporter) -> None:
     failures = 0
     while True:
-        if poll_once(config, mailer, reporter):
+        ok, next_check = poll_once(config, mailer, reporter, only_due=True)
+        if ok:
             write_heartbeat(config.heartbeat_file)
             failures = 0
         else:
             failures += 1
-        delay = retry_delay(failures, config.poll_interval)
-        if failures:
-            log(f"retrying in {delay}s")
+        delay = next_delay(failures, config.poll_interval, next_check)
+        log(f"{'retrying' if failures else 'next check'} in {delay:.0f}s")
         time.sleep(delay)
 
 
@@ -178,7 +195,9 @@ def main() -> int:
         description="Email new Fluxer messages that match your monitors. Polls once by default.",
     )
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--loop", action="store_true", help="poll every POLL_INTERVAL_SECONDS")
+    mode.add_argument(
+        "--loop", action="store_true", help="keep running and check each monitor at its interval"
+    )
     mode.add_argument("--healthcheck", action="store_true", help="check for a recent successful poll")
     mode.add_argument(
         "--dry-run", metavar="DIR", help="write emails to DIR as .eml files; send and save nothing"
@@ -210,7 +229,7 @@ def main() -> int:
     reporter = FailureReporter(config, mailer)
     if args.loop:
         run_loop(config, mailer, reporter)
-    return 0 if poll_once(config, mailer, reporter) else 1
+    return 0 if poll_once(config, mailer, reporter).ok else 1
 
 
 if __name__ == "__main__":

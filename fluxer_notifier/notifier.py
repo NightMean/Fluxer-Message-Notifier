@@ -28,6 +28,11 @@ from .session import open_session
 from .text import display_name
 
 LOOKBACK_SECONDS = 7 * 24 * 3600
+# Fluxer can index a message late, so checks search the whole window. Frequent checks do that
+# only this often, and in between search from shortly before the last check.
+FULL_SEARCH_INTERVAL = 3 * 3600
+RECENT_SECONDS = 3600
+DUE_SLACK = 60  # check monitors together that are due almost at the same time
 MAX_DIGEST_IMAGE_BYTES = 60_000_000  # held in memory at once; further images are linked
 MAX_REFUSALS = 15  # per digest; more means the server refuses everything
 
@@ -60,8 +65,9 @@ class Notifier:
         self.members: dict[tuple[str, str], dict | None] = {}
         self.guild_names: dict[str, str] = {}  # every joined server
         self.errors: list[Exception] = []
+        self.synced = False  # whether the state matches the monitors file
 
-    def poll(self) -> None:
+    def poll(self, *, only_due: bool = False) -> None:
         """Email new messages. A failing monitor or server does not hold back the others."""
         self.save()  # fail before registering an account that could not be stored
         try:
@@ -77,12 +83,14 @@ class Notifier:
         self.announce_monitors()
 
         total = 0
-        for monitor in self.watched.monitors:
+        monitors = [m for m in self.watched.monitors if not only_due or self.is_due(m)]
+        for monitor in monitors:
             try:
                 total += self.run(monitor)
             except Exception as exc:  # noqa: BLE001 - raised below, after the other monitors
                 self.failed(exc, f"monitor {monitor.name!r}")
-        log(f"done: emailed {total} message(s)" if total else "no new messages")
+        result = f"emailed {total} message(s)" if total else "no new messages"
+        log(f"checked {len(monitors)} of {len(self.watched.monitors)} monitor(s): {result}")
         if self.errors:
             # Report what needs the owner's attention before what may pass by itself.
             first, *others = sorted(self.errors, key=is_transient)
@@ -164,6 +172,7 @@ class Notifier:
                     del servers[guild_id]
             synced[monitor.name] = entry
         self.state["monitors"] = synced
+        self.synced = True
 
     def likeness(self, monitor: Monitor, entry: dict) -> float:
         """1 when an entry was made for the same search, 0 when it does not fit at all."""
@@ -193,6 +202,28 @@ class Notifier:
             return copy.deepcopy(stored[best])
         return copy.deepcopy(own) or {"filters": monitor.filters, "servers": {}, "notified_ids": []}
 
+    def due_at(self, monitor: Monitor) -> float:
+        """When the next check of a monitor is due. A failed check stays due."""
+        progress = self.state["monitors"][monitor.name]["servers"]
+        checked = min(
+            (
+                progress[guild_id]["checked"] if guild_id in progress else 0
+                for guild_id in monitor.servers or self.servers(monitor)
+            ),
+            default=0,
+        )
+        if checked > time.time():  # the clock was set back
+            return 0
+        return checked + (monitor.interval or self.config.poll_interval)
+
+    def is_due(self, monitor: Monitor) -> bool:
+        return self.due_at(monitor) <= time.time() + DUE_SLACK
+
+    def next_check(self) -> float | None:
+        """When the next monitor becomes due, not counting ones that are due already."""
+        waiting = [self.due_at(m) for m in self.watched.monitors if not self.is_due(m)]
+        return min(waiting, default=None)
+
     def announce_monitors(self) -> None:
         """Confirm new and changed monitors once, with what they would have matched."""
         entries = self.state["monitors"]
@@ -207,7 +238,7 @@ class Notifier:
                 try:
                     count = sum(self.client.count(guild_id, body, since) for body in searches)
                 except ApiError as exc:
-                    # The monitor itself fails next and reports it.
+                    # The monitor's own check reports it again if it lasts.
                     lines.append(f"- {self.guild_names[guild_id]}: search failed ({exc})")
                     continue
                 # Combined searches can find a message twice, and exclusions are not applied yet.
@@ -236,30 +267,36 @@ class Notifier:
         entry = self.state["monitors"][monitor.name]
         notified = set(entry["notified_ids"])
         checked = time.time()
-        searched = []
+        searched = {}
         fresh: list[tuple[str, dict]] = []
         for guild_id in monitor.servers or self.guild_names:
+            progress = entry["servers"].get(guild_id, {})
+            full = checked - progress.get("full_search", 0) >= FULL_SEARCH_INTERVAL - DUE_SLACK
             try:
-                messages = self.search(monitor, guild_id, entry)
+                messages = self.search(monitor, guild_id, entry, full)
             except ApiError as exc:
                 name = self.guild_names.get(guild_id, guild_id)
                 self.failed(exc, f"monitor {monitor.name!r}, server {name}")
                 continue
-            searched.append(guild_id)
+            searched[guild_id] = full
             fresh += [(guild_id, m) for m in messages if m["id"] not in notified]
         if fresh:
             fresh.sort(key=lambda item: int(item[1]["id"]), reverse=True)
             self.send_digests(monitor, fresh)
-        for guild_id in searched:
+        for guild_id, full in searched.items():
             entry["servers"][guild_id]["checked"] = checked
+            if full:
+                entry["servers"][guild_id]["full_search"] = checked
         self.save()
         return len(fresh)
 
-    def search(self, monitor: Monitor, guild_id: str, entry: dict) -> list[dict]:
+    def search(self, monitor: Monitor, guild_id: str, entry: dict, full: bool) -> list[dict]:
         if guild_id not in self.guild_names:
             raise ApiError(404, "UNKNOWN_GUILD", "The account has not joined this server.")
-        start = int(entry["servers"][guild_id]["start"])
-        since = max(start, snowflake_at(time.time() - LOOKBACK_SECONDS))
+        progress = entry["servers"][guild_id]
+        since = max(int(progress["start"]), snowflake_at(time.time() - LOOKBACK_SECONDS))
+        if not full:
+            since = max(since, snowflake_at(progress["checked"] - RECENT_SECONDS))
         found: dict[str, dict] = {}
         for body in monitor.searches():
             messages, channel_names = self.client.search(guild_id, body, since)

@@ -9,6 +9,7 @@ invites = ["abc123"]
 name = "New messages from Ada"
 users = ["1234567890123456789"]      # Ada
 servers = ["9876543210987654321"]    # Workshop
+interval = "15 minutes"              # instead of the default interval
 
 [[monitor]]
 name = "Release news with pictures"

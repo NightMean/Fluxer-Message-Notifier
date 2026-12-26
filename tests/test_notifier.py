@@ -6,8 +6,9 @@ from unittest import mock
 
 from fluxer_notifier import __main__ as cli
 from fluxer_notifier import notifier, session
-from fluxer_notifier.fluxer import ApiError, FluxerClient
+from fluxer_notifier.fluxer import ApiError, FluxerClient, snowflake_at
 from fluxer_notifier.notifier import Notifier
+from fluxer_notifier.state import save_state
 from tests.helpers import (
     FakeClient,
     FakeMailer,
@@ -247,7 +248,7 @@ class FailureReportTest(unittest.TestCase):
             mock.patch.object(FluxerClient, "discover", side_effect=error),
             mock.patch.object(cli.time, "time", return_value=1_800_000_000 + at),
         ):
-            self.assertFalse(cli.poll_once(self.config, self.mailer, self.reporter))
+            self.assertFalse(cli.poll_once(self.config, self.mailer, self.reporter).ok)
 
     def test_same_failure_emails_once_per_day_but_new_kinds_still_report(self):
         self.fail_with(ApiError(404, "UNKNOWN_GUILD"))
@@ -283,5 +284,86 @@ class FailureReportTest(unittest.TestCase):
         self.assertIn("unknown setting 'typo'", self.mailer.sent[0].get_content())
 
     def test_failed_polls_retry_sooner_up_to_the_interval(self):
-        delays = [cli.retry_delay(failures, 10800) for failures in range(8)]
+        delays = [cli.next_delay(failures, 10800, None) for failures in range(8)]
         self.assertEqual(delays, [10800, 300, 600, 1200, 2400, 4800, 9600, 10800])
+
+
+class ScheduleTest(unittest.TestCase):
+    """Runs the real loop against a clock that only moves while the loop sleeps."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        monitors = os.path.join(directory.name, "monitors.toml")
+        with open(monitors, "w", encoding="utf-8") as fh:
+            fh.write(ADA + 'interval = "15 minutes"\n' + BOB)
+        self.config = make_config(
+            FLUXER_STATE_FILE=os.path.join(directory.name, "state.json"),
+            FLUXER_MONITORS_FILE=monitors,
+        )
+        save_state(self.config.state_file, {"token": "t"})
+        self.now = self.start = 1_800_000_000
+        self.client = FakeClient()
+        self.searches = {"10": [], "20": []}  # by user: minutes since the start, days looked back
+        search = self.client.search
+
+        def record(guild_id, filters, min_id):
+            back = (snowflake_at(self.now) - min_id) / (snowflake_at(86400) - snowflake_at(0))
+            minutes = round((self.now - self.start) / 60)
+            self.searches[filters["author_id"][0]].append((minutes, round(back, 2)))
+            return search(guild_id, filters, min_id)
+
+        self.client.search = record
+        self.client.count = lambda *_args: 0
+
+    def run_for(self, hours):
+        end = self.now + hours * 3600
+
+        def sleep(seconds):
+            self.now += seconds
+            if self.now > end:
+                raise KeyboardInterrupt
+
+        mailer = FakeMailer(self.config)
+        with (
+            mock.patch.object(FluxerClient, "discover", return_value=self.client),
+            mock.patch("time.time", side_effect=lambda: self.now),
+            mock.patch("time.sleep", side_effect=sleep),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            cli.run_loop(self.config, mailer, cli.FailureReporter(self.config, mailer))
+
+    def minutes(self, user):
+        return [minute for minute, _back in self.searches[user]]
+
+    def test_each_monitor_keeps_its_interval_also_after_a_restart(self):
+        self.run_for(hours=4)
+        self.assertEqual(self.minutes("10"), list(range(15, 241, 15)))
+        self.assertEqual(self.minutes("20"), [180])
+        self.now = self.start + 250 * 60
+        self.run_for(hours=2)
+        self.assertEqual(self.minutes("10")[16:18], [255, 270])
+        self.assertEqual(self.minutes("20"), [180, 360])
+
+    def test_frequent_checks_search_everything_only_every_three_hours(self):
+        self.run_for(hours=12)
+        later = [(minute, back) for minute, back in self.searches["10"] if minute > 75]
+        full = [minute for minute, back in later if back == round(minute / 1440, 2)]
+        self.assertEqual(full, [195, 375, 555])
+        recent = {back for minute, back in later if minute not in full}
+        self.assertEqual(recent, {0.05})  # 75 minutes
+
+    def test_failing_monitor_is_retried_without_delaying_the_others(self):
+        search = self.client.search
+
+        def fail_for_bob(guild_id, filters, min_id):
+            found = search(guild_id, filters, min_id)
+            if filters["author_id"] == ["20"] and self.now < self.start + 200 * 60:
+                raise ApiError(502, "")
+            return found
+
+        self.client.search = fail_for_bob
+        self.run_for(hours=5)
+        self.assertEqual(self.minutes("20"), [180, 185, 195, 210])
+        ada = self.minutes("10")
+        self.assertLessEqual(max(b - a for a, b in zip(ada, ada[1:])), 15)

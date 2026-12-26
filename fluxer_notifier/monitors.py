@@ -9,9 +9,22 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .config import ConfigError, recipients
+from .config import MAX_POLL_INTERVAL, ConfigError, recipients
 
 MAX_SEARCHES = 25  # per monitor and server; the API allows 20 searches per 10 seconds
+
+MIN_INTERVAL = 5 * 60
+UNITS = {"minute": 60, "hour": 3600, "day": 24 * 3600}
+
+
+def interval(value: object) -> int:
+    """Seconds in a text such as "15 minutes" or "1 day"."""
+    match = re.fullmatch(r"(\d{1,6})\s*(minute|hour|day)s?", str(value).strip().lower(), re.ASCII)
+    if isinstance(value, str) and match:
+        seconds = int(match[1]) * UNITS[match[2]]
+        if MIN_INTERVAL <= seconds <= MAX_POLL_INTERVAL:
+            return seconds
+    raise ValueError(f'expected "5 minutes" to "6 days", such as "3 hours", received {value!r}')
 
 
 def snowflake(value: object) -> str:
@@ -114,6 +127,7 @@ class Monitor:
     servers: tuple[str, ...]  # empty: every joined server
     email_to: str  # empty: the default recipient
     filters: dict[str, list[str] | bool]
+    interval: int = 0  # seconds between checks; 0: the default interval
 
     def searches(self) -> list[dict]:
         """Search requests whose combined results are what this monitor matches."""
@@ -141,7 +155,10 @@ class Monitor:
 
 
 def has_phrase(content: str, phrase: str) -> bool:
-    """Match whole words in upper or lower case, like Fluxer's own phrase search."""
+    """Match whole words in upper or lower case, like Fluxer's own phrase search.
+
+    One difference: "build" also matches "build's", which is one word to Fluxer.
+    """
     words = r"\s+".join(map(re.escape, phrase.split()))
     return bool(re.search(rf"(?<!\w){words}(?!\w)", content, re.IGNORECASE))
 
@@ -175,7 +192,7 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
             problems.append(f"{where}: {name}: {exc}")
             return []
 
-    for key in table.keys() - FILTERS.keys() - {"name", "servers", "email_to"}:
+    for key in table.keys() - FILTERS.keys() - {"name", "servers", "email_to", "interval"}:
         problems.append(f"{where}: unknown setting {key!r}")
 
     filters: dict[str, list[str] | bool] = {}
@@ -194,7 +211,15 @@ def parse_monitor(table: dict, problems: list[str], where: str) -> Monitor:
         elif values:
             filters[name] = values
 
+    seconds = 0
+    if "interval" in table:
+        try:
+            seconds = interval(table["interval"])
+        except ValueError as exc:
+            problems.append(f"{where}: interval: {exc}")
+
     monitor = Monitor(
+        interval=seconds,
         name=" ".join(attempt("name", text)),
         servers=tuple(attempt("servers", snowflake)),
         email_to=", ".join(attempt("email_to", address)),

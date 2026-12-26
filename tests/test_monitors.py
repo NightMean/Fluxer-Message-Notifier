@@ -43,6 +43,7 @@ class MonitorFileTest(unittest.TestCase):
                 has = ["picture"]
                 exclude_has = [["image"]]
                 mentions = []
+                interval = "2 minutes"
                 servers = []
                 channels = ["5"]
 
@@ -58,6 +59,7 @@ class MonitorFileTest(unittest.TestCase):
             "has: expected one of image, video",
             "exclude_has: expected one of",
             "mentions: is empty",
+            'interval: expected "5 minutes" to "6 days"',
             "servers: is empty",
             "channels needs exactly one entry in servers",
             "two monitors are named 'A'",
