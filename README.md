@@ -1,6 +1,15 @@
-<h1 align="center">Fluxer Message Notifier</h1>
-
-<p align="center">Sends you new messages from Fluxer servers that match your searches, by email or to Discord.</p>
+<div align="center">
+  <img src="fluxer_notifier/assets/icon.png" alt="Fluxer Message Notifier icon" width="110">
+  <h1>Fluxer Message Notifier</h1>
+  <p>Sends you new messages from Fluxer servers that match your searches, by email or to Discord.</p>
+  <p>
+    <a href="#run-with-docker-compose">Run with Docker Compose</a> ·
+    <a href="#monitors">Monitors</a> ·
+    <a href="#discord">Discord</a> ·
+    <a href="#settings">Settings</a> ·
+    <a href="#troubleshooting">Troubleshooting</a>
+  </p>
+</div>
 
 ## What it does
 
