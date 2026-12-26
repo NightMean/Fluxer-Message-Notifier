@@ -118,6 +118,22 @@ class PollTest(unittest.TestCase):
         renamed = ADA.replace("Workshop |", "W |")
         self.assertEqual(self.poll(renamed).subjects, ["W | New messages from Ada (1)"])
 
+    def test_excluded_words_are_left_out(self):
+        monitor = ADA + 'exclude_contains = ["fake news", "c++"]\n'
+        self.poll(monitor)
+        forward = {"message_snapshots": [{"content": "FAKE  news"}]}
+        embed = {"embeds": [{"type": "rich", "fields": [{"name": "C++", "value": "x"}]}]}
+        self.client.messages += [
+            new_message(1, "Fake\nNews!"),
+            new_message(2, "", **forward),
+            new_message(3, "", **embed),
+            new_message(4, "fake newspaper"),
+            new_message(5, "", message_snapshots=[{"content": "message"}]),
+        ]
+        plain, _html = bodies(self.poll(monitor).sent[0])
+        self.assertEqual(plain.count("· open:"), 2)
+        self.assertIn("fake newspaper", plain)
+
     def test_monitors_keep_their_own_progress_when_names_change_or_swap(self):
         self.client.joined["7"] = "Other"
         block = '[[monitor]]\nname = "{}"\nusers = ["{}"]\nservers = ["{}"]\n'

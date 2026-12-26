@@ -78,6 +78,7 @@ sends an email that lists every problem.
 | `channels`, `exclude_channels` | in these channel IDs. `channels` needs exactly one server. |
 | `contains` | with one of these words or phrases. Whole words, upper or lower case. |
 | `contains_all` | with all of these words or phrases. |
+| `exclude_contains` | without any of these words or phrases, also in forwarded text and in bot messages. Whole words: `leak` does not exclude "leaks". |
 | `has`, `exclude_has` | with an `image`, `video`, `sound`, `file`, `link`, `embed` or `sticker`, or that are a `forward`. |
 | `has_all` | with all of these. |
 | `mentions`, `exclude_mentions` | that mention these user IDs. |
@@ -88,8 +89,6 @@ sends an email that lists every problem.
 | `file_names`, `exclude_file_names` | with files of exactly these names. |
 | `embed_types`, `exclude_embed_types` | with an `article`, `image` or `video` link preview. |
 | `embed_providers`, `exclude_embed_providers` | with previews from these sites, such as `YouTube`. Upper and lower case matter. |
-
-Fluxer has no filter for messages that do **not** contain a word.
 
 Some lists need one search per value, and every combination of them counts. A monitor can use up to
 25 searches per server.
@@ -106,7 +105,8 @@ When you change the file:
   Two monitors can also swap names.
 
 After a new monitor or changed filters you get one "Fluxer monitor active" email. It shows how many
-messages of the last 7 days match, so you can see whether the filters do what you want.
+messages of the last 7 days match, so you can see whether the filters do what you want. "Up to" means
+that the number can include duplicates or messages that `exclude_contains` removes.
 
 ## Settings
 

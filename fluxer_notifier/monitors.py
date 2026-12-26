@@ -70,7 +70,7 @@ EMBED = one_of(article="article", image="image", video="video")
 
 @dataclass(frozen=True)
 class Filter:
-    api: str  # field of the search request
+    api: str  # field of the search request; empty: Fluxer cannot do it, so results are checked here
     convert: Callable[[object], str] | None  # None: a true or false setting
     limit: int = 0
     # The API requires every listed value. Search once per value, so that any is enough.
@@ -87,6 +87,7 @@ FILTERS = {
     "exclude_channels": Filter("exclude_channel_id", snowflake, 500),
     "contains": Filter("exact_phrases", text, MAX_SEARCHES, split=True),
     "contains_all": Filter("exact_phrases", text, 9),  # the API allows 10 with "contains"
+    "exclude_contains": Filter("", text, 100),
     "has": Filter("has", CONTENT, 20, split=True),
     "has_all": Filter("has", CONTENT, 19),
     "exclude_has": Filter("exclude_has", CONTENT, 20),
@@ -120,6 +121,8 @@ class Monitor:
         choices = []
         for name, value in self.filters.items():
             api = FILTERS[name].api
+            if not api:
+                continue
             if FILTERS[name].split:
                 choices.append([(api, item) for item in value])
             else:
@@ -131,6 +134,16 @@ class Monitor:
                 body[api] = [*body.get(api, []), item]
             bodies.append(body)
         return bodies
+
+    def excludes(self, content: str) -> bool:
+        """Whether a found message has a word or phrase that this monitor leaves out."""
+        return any(has_phrase(content, phrase) for phrase in self.filters.get("exclude_contains", []))
+
+
+def has_phrase(content: str, phrase: str) -> bool:
+    """Match whole words in upper or lower case, like Fluxer's own phrase search."""
+    words = r"\s+".join(map(re.escape, phrase.split()))
+    return bool(re.search(rf"(?<!\w){words}(?!\w)", content, re.IGNORECASE))
 
 
 @dataclass(frozen=True)

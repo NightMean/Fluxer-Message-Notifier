@@ -14,6 +14,7 @@ class MonitorFileTest(unittest.TestCase):
             contains_all = "vi"
             has = ["image", "forward"]
             exclude_file_types = [".PNG"]
+            exclude_contains = ["rumor"]
             pinned = true
         """).monitors[0]
         searches = monitor.searches()
@@ -30,6 +31,7 @@ class MonitorFileTest(unittest.TestCase):
             self.assertEqual(search["author_id"], ["10", "20"])
             self.assertEqual(search["exclude_attachment_extension"], ["png"])
             self.assertIs(search["pinned"], True)
+            self.assertNotIn("", search)  # exclude_contains is not for the API
 
     def test_mistakes_are_reported_together_instead_of_widening_the_search(self):
         with self.assertRaises(ConfigError) as caught:

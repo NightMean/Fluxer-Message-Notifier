@@ -122,13 +122,20 @@ def embed_text(embed: dict) -> str:
     return "\n".join(part.strip() for part in parts if part and part.strip())
 
 
+def embed_texts(message: dict) -> list[str]:
+    rich = [embed for embed in media(message, "embeds") if embed.get("type") == "rich"]
+    return [text for e in rich for text in (e.get("title"), embed_text(e)) if text]
+
+
+def written_text(message: dict) -> str:
+    """What the author, a forwarded author or a bot wrote, without anything added here."""
+    sources = [message, *(message.get("message_snapshots") or [])]
+    return "\n".join([*(source.get("content") or "" for source in sources), *embed_texts(message)])
+
+
 def quoted_text(message: dict) -> str:
     """Everything a quoted message contains, as text. Files are named, not linked."""
-    parts = [message_text(message)]
-    for embed in media(message, "embeds"):
-        if embed.get("type") == "rich":
-            parts += [embed.get("title"), embed_text(embed)]
-    parts.append(media_summary(message))
+    parts = [message_text(message), *embed_texts(message), media_summary(message)]
     return "\n".join(filter(None, parts)) or "(no text)"
 
 

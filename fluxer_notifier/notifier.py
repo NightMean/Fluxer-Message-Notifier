@@ -16,6 +16,7 @@ from .digest import (
     media,
     render_card,
     split_cards,
+    written_text,
 )
 from .errors import ApiError, is_transient
 from .fluxer import FORWARD, MAX_DOWNLOAD_BYTES, FluxerClient, snowflake_at
@@ -209,7 +210,9 @@ class Notifier:
                     # The monitor itself fails next and reports it.
                     lines.append(f"- {self.guild_names[guild_id]}: search failed ({exc})")
                     continue
-                amount = f"up to {count}" if len(searches) > 1 else count
+                # Combined searches can find a message twice, and exclusions are not applied yet.
+                inexact = len(searches) > 1 or "exclude_contains" in monitor.filters
+                amount = f"up to {count}" if inexact else count
                 lines.append(f"- {self.guild_names[guild_id]}: {amount} in the last 7 days")
             lines.append("")
         if not lines:
@@ -262,7 +265,7 @@ class Notifier:
             messages, channel_names = self.client.search(guild_id, body, since)
             found.update((message["id"], message) for message in messages)
             self.state.setdefault("channel_names", {}).update(channel_names)
-        return list(found.values())
+        return [m for m in found.values() if not monitor.excludes(written_text(m))]
 
     def send_digests(self, monitor: Monitor, messages: list[tuple[str, dict]]) -> None:
         """Email messages, given with their server's id, in as few emails as fit."""

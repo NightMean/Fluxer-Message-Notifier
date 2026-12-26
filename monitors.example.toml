@@ -14,6 +14,7 @@ servers = ["9876543210987654321"]    # Workshop
 name = "Release news with pictures"
 contains = ["release", "new version"]    # any of these words or phrases
 has = ["image", "video"]                 # and an image or a video
+exclude_contains = ["rumor"]             # but none of these
 exclude_author_types = ["bot"]
 email_to = "someone.else@example.com"    # instead of the default recipient
 # No users: messages from anyone. No servers: every server the account has joined.
