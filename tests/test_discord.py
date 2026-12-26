@@ -44,6 +44,7 @@ class EmbedTest(unittest.TestCase):
             ],
         )
         self.assertEqual(embed["image"]["url"], "attachment://image-5.png")
+        self.assertEqual(embed["footer"]["text"], "#general • Ada's Workshop")
         shown = {embed["image"]["url"], embed["author"]["icon_url"]}
         self.assertEqual({f"attachment://{name}" for name in files}, shown)
         self.assertEqual(payload["allowed_mentions"], {"parse": []})

@@ -181,20 +181,21 @@ def render_discord(digest: Digest, post: Post) -> DiscordCard:
     avatar = file_name(avatar_id("avatar", message["author"]["id"], post.avatar), post.avatar)
     images = {file_name(f"image-{key}", data): data for key, data in post.images.items()}
     parts = [Part({"color": COLOR, "description": text} if text else {"color": COLOR}) for text in texts]
-    parts[0].embed.update(
-        author={"name": shorten(post.author_name, MAX_NAME), "icon_url": f"attachment://{avatar}"},
-        title=shorten(f"#{digest.channel_names.get(channel_id) or channel_id}", MAX_NAME),
-        url=url,
-    )
+    parts[0].embed["author"] = {
+        "name": shorten(post.author_name, MAX_NAME),
+        "url": url,
+        "icon_url": f"attachment://{avatar}",
+    }
     parts[0].files[avatar] = post.avatar
-    parts[-1].embed["footer"] = {"text": shorten(post.guild_name, MAX_NAME)}
-    if message.get("timestamp"):
-        parts[-1].embed["timestamp"] = message["timestamp"]
     for number, (name, data) in enumerate(images.items()):
         if number:  # an embed shows one image
             parts.append(Part({"color": COLOR}))
         parts[-1].embed["image"] = {"url": f"attachment://{name}"}
         parts[-1].files[name] = data
+    channel = f"#{digest.channel_names.get(channel_id) or channel_id}"
+    parts[-1].embed["footer"] = {"text": shorten(f"{channel} • {post.guild_name}", MAX_NAME)}
+    if message.get("timestamp"):
+        parts[-1].embed["timestamp"] = message["timestamp"]  # Discord adds it to the footer
     return DiscordCard(message["id"], url, parts)
 
 
