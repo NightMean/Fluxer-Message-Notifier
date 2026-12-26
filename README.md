@@ -133,8 +133,8 @@ that the number can include duplicates or messages that `exclude_contains` remov
    ```
 
 At the next check, or at once after a restart, the channel gets a short post that shows the webhook
-works. New messages follow as embeds, oldest first, with text, quoted reply, images and file links. The
-title of an embed opens the message in Fluxer.
+works and links to what is monitored in Fluxer. New messages follow as embeds, oldest first, with text,
+quoted reply, images and file links. The title of an embed opens the message in Fluxer.
 
 - Several webhooks are separated by commas. Each one, and the email, gets every message once, also when
   another one fails.

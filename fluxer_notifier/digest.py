@@ -65,8 +65,13 @@ class Card:
     images: dict[str, bytes]
 
 
+def channel_link(guild_id: str, channel_id: str = "") -> str:
+    """Open a channel, or the server without one."""
+    return f"{FLUXER_ORIGIN}/channels/{guild_id}" + (f"/{channel_id}" if channel_id else "")
+
+
 def message_link(guild_id: str, channel_id: str, message_id: str) -> str:
-    return f"{FLUXER_ORIGIN}/channels/{guild_id}/{channel_id}/{message_id}"
+    return f"{channel_link(guild_id, channel_id)}/{message_id}"
 
 
 def avatar_id(kind: str, user_id: str, image: bytes) -> str:

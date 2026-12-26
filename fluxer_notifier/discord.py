@@ -52,6 +52,8 @@ MAX_EMBEDS = 10
 MAX_FILES = 10
 MAX_FILE_BYTES = 20_000_000  # the whole request may have 25 MiB
 
+MAX_PLACES = 10  # linked in the first post of a webhook
+
 
 @dataclass(frozen=True)
 class Webhook:
@@ -235,8 +237,17 @@ def compose_posts(title: str, cards: list[DiscordCard]) -> list[tuple[dict, dict
     return posts
 
 
-def compose_greeting(title: str) -> dict:
-    text = f"New messages of **{escape(title)}** arrive here from now on."
+def compose_greeting(title: str, servers: dict[str, str], channels: dict[str, str]) -> dict:
+    """The first post of a webhook. ``servers`` and ``channels`` have labels by link."""
+
+    def links(places: dict[str, str]) -> str:
+        shown = [masked_link(label, url) for url, label in list(places.items())[:MAX_PLACES]]
+        more = len(places) - len(shown)
+        return ", ".join(shown) + (f" and {more} more" if more else "")
+
+    where = " on ".join(links(places) for places in (channels, servers) if places)
+    source = f" in {where}" if where else ""
+    text = f"New messages of **{escape(title)}**{source} arrive here from now on."
     embed = {"color": COLOR, "description": text}
     return {"embeds": [embed], "allowed_mentions": {"parse": []}}
 

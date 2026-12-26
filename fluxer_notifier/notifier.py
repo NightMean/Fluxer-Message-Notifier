@@ -13,6 +13,7 @@ from .digest import (
     Card,
     Digest,
     Post,
+    channel_link,
     compose_digest,
     media,
     render_card,
@@ -289,13 +290,24 @@ class Notifier:
                 if webhook.channel in greeted:
                     continue
                 try:
-                    self.poster.post(webhook, compose_greeting(monitor.name), {})
+                    self.poster.post(webhook, self.greeting(monitor), {})
                     greeted.append(webhook.channel)
                 except DiscordError as exc:
                     self.failed(exc, webhook_name(monitor, webhook))
             if greeted != entry.get("greeted", []):
                 entry["greeted"] = greeted
                 self.save()
+
+    def greeting(self, monitor: Monitor) -> dict:
+        guild_ids = self.servers(monitor)
+        names = self.state.get("channel_names", {})
+        channels = {
+            channel_link(guild_id, channel_id): f"#{names.get(channel_id) or channel_id}"
+            for guild_id in guild_ids
+            for channel_id in monitor.filters.get("channels", [])  # only with a single server
+        }
+        servers = {channel_link(guild_id): self.guild_names[guild_id] for guild_id in guild_ids}
+        return compose_greeting(monitor.name, servers, channels)
 
     def run(self, monitor: Monitor) -> None:
         """Search a monitor's servers and send new messages."""

@@ -231,7 +231,10 @@ class PollTest(unittest.TestCase):
         self.client.messages.append(new_message(1, "before Discord"))
         self.poll()
         self.poll(monitor)
-        greeting = ["New messages of **Workshop \\| New messages from Ada** arrive here from now on."]
+        greeting = [
+            "New messages of **Workshop \\| New messages from Ada** in "
+            "[Ada's Workshop](https://fluxer.com/channels/1) arrive here from now on."
+        ]
         self.assertEqual(self.poster.take(), [("1", greeting), ("2", greeting)])
 
         self.client.messages += [new_message(2, "first"), new_message(3, "second")]
